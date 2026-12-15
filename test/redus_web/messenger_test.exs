@@ -266,6 +266,130 @@ defmodule RedusWeb.MessengerTest do
     refute has_element?(inbox, "#unread-count-#{dm.id}")
   end
 
+  test "push subscriptions require a member session and suppress delivery per visible device" do
+    alice = approved("rivera", "push_alice")
+    bob = approved("rivera", "push_bob")
+    eve = approved("rivera", "push_eve")
+    assert {:ok, group} = Chat.group(alice, "Push group", [bob.id])
+    assert {:ok, message} = Chat.send_message(alice, group.id, "Private body")
+    assert {:ok, _} = Chat.add_group_member(alice, group.id, eve.id)
+
+    alice_conn = recycle(login("rivera", "push_alice"))
+    bob_phone = recycle(login("rivera", "push_bob"))
+    bob_desktop = recycle(login("rivera", "push_bob"))
+    eve_conn = recycle(login("rivera", "push_eve"))
+    path = ~p"/f/rivera/push"
+
+    subscription = fn suffix ->
+      {key, _} = :crypto.generate_key(:ecdh, :prime256v1)
+
+      %{
+        "endpoint" => "https://fcm.googleapis.com/fcm/send/test:#{suffix}",
+        "keys" => %{
+          "p256dh" => Base.url_encode64(key, padding: false),
+          "auth" => Base.url_encode64(<<0::128>>, padding: false)
+        }
+      }
+    end
+
+    request = fn conn, params ->
+      post(put_req_header(conn, "accept", "application/json"), path, params)
+    end
+
+    enable = fn conn, sub -> request.(conn, %{"action" => "enable", "subscription" => sub}) end
+    phone = subscription.("phone")
+    desktop = subscription.("desktop")
+    previous_config = Application.get_env(:web_push, :vapid)
+    Application.put_env(:web_push, :vapid, public_key: "test")
+
+    try do
+      assert response(enable.(build_conn(), phone), 404)
+      assert response(enable.(recycle(admin_session("rivera")), phone), 404)
+
+      assert response(
+               post(bob_phone, ~p"/f/patel/push", %{"action" => "enable", "subscription" => phone}),
+               404
+             )
+
+      for endpoint <- [
+            "https://fcm.googleapis.com.example.test/fcm/send/test",
+            "https://fcm.googleapis.com:444/fcm/send/test",
+            "https://127.0.0.1/push",
+            "https://fcm.googleapis.com/fcm/send/../test"
+          ] do
+        assert response(enable.(bob_phone, %{phone | "endpoint" => endpoint}), 422)
+      end
+
+      assert json_response(enable.(bob_phone, phone), 200) == %{"enabled" => true}
+      assert response(enable.(bob_desktop, phone), 422)
+      assert json_response(enable.(bob_desktop, desktop), 200) == %{"enabled" => true}
+
+      assert json_response(enable.(alice_conn, subscription.("sender")), 200) == %{
+               "enabled" => true
+             }
+
+      assert json_response(enable.(eve_conn, subscription.("late")), 200) == %{"enabled" => true}
+
+      tab = "beea5a47-90a0-4bbb-af18-9a9ab3898ab4"
+
+      presence = fn visible, sequence ->
+        request.(bob_desktop, %{
+          "action" => "presence",
+          "endpoint" => desktop["endpoint"],
+          "tab" => tab,
+          "sequence" => sequence,
+          "visible" => visible
+        })
+      end
+
+      assert response(presence.(true, 1), 204)
+      phone_endpoint = phone["endpoint"]
+      desktop_endpoint = desktop["endpoint"]
+      notice = %{}
+
+      assert :ok =
+               Redus.Push.deliver(message.id, fn sub, payload ->
+                 send(self(), {:delivered, sub.endpoint, payload})
+                 :gone
+               end)
+
+      assert_received {:delivered, ^phone_endpoint, ^notice}
+      refute_received {:delivered, _, _}
+      assert response(presence.(false, 2), 204)
+      assert response(presence.(true, 1), 204)
+
+      assert :ok =
+               Redus.Push.deliver(message.id, fn sub, payload ->
+                 send(self(), {:delivered, sub.endpoint, payload})
+                 :ok
+               end)
+
+      assert_received {:delivered, ^desktop_endpoint, ^notice}
+      refute_received {:delivered, _, _}
+
+      assert redirected_to(post(bob_desktop, ~p"/f/rivera/logout")) == ~p"/f/rivera/login"
+      assert response(presence.(true, 3), 404)
+
+      assert :ok =
+               Redus.Push.deliver(message.id, fn _, _ -> flunk("No eligible device remains") end)
+    after
+      if previous_config,
+        do: Application.put_env(:web_push, :vapid, previous_config),
+        else: Application.delete_env(:web_push, :vapid)
+    end
+  end
+
+  test "the service worker and install manifest are served without a session" do
+    worker = get(build_conn(), ~p"/sw.js")
+    assert response(worker, 200) =~ ~s|self.addEventListener("push"|
+    assert get_resp_header(worker, "cache-control") == ["no-cache"]
+
+    manifest = get(build_conn(), ~p"/pwa/manifest.webmanifest")
+    assert response(manifest, 200) =~ ~s("display": "standalone")
+    assert [type] = get_resp_header(manifest, "content-type")
+    assert type =~ "application/manifest+json"
+  end
+
   test "an existing group participant can add a family member without sharing old messages" do
     alice = approved("rivera", "alice")
     bob = approved("rivera", "bob")
@@ -570,7 +694,8 @@ defmodule RedusWeb.MessengerTest do
   end
 
   defp admin_session(slug) do
-    conn = post(build_conn(), ~p"/f/#{slug}/admin/login", %{email: @email, password: @password})
+    client = %{build_conn() | remote_ip: {0, 0, 0, 0, 0, 0, 0, :erlang.phash2(self(), 65_536)}}
+    conn = post(client, ~p"/f/#{slug}/admin/login", %{email: @email, password: @password})
     assert redirected_to(conn) == ~p"/f/#{slug}/admin"
     conn
   end

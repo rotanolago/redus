@@ -140,6 +140,18 @@ defmodule Redus.Accounts do
     end
   end
 
+  def member_session_id(slug, token) do
+    with {:ok, digest} <- token_digest(token) do
+      Repo.one(
+        from [token, _member, family] in member_session(digest),
+          where: family.slug == ^slug,
+          select: token.id
+      )
+    else
+      _ -> nil
+    end
+  end
+
   defp member_session(digest) do
     from token in MemberToken,
       join: member in assoc(token, :member),

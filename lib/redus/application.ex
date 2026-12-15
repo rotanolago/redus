@@ -13,6 +13,10 @@ defmodule Redus.Application do
       {DNSCluster, query: Application.get_env(:redus, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Redus.PubSub},
       {Task.Supervisor, name: Redus.ImageTasks, max_children: 2},
+      {Task.Supervisor, name: Redus.PushTasks, max_children: 4},
+      {Finch,
+       name: Redus.PushHTTP, pools: %{default: [conn_opts: [transport_opts: [timeout: 4_000]]]}},
+      Redus.PushPresence,
       Redus.RateLimit,
       RedusWeb.Endpoint
     ]

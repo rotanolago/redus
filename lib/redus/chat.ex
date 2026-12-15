@@ -256,6 +256,8 @@ defmodule Redus.Chat do
             )
           end
 
+          Redus.Push.enqueue(message)
+
           {:ok, message}
 
         error ->

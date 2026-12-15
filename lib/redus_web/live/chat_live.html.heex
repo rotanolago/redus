@@ -18,6 +18,20 @@
       <.form for={%{}} action={~p"/f/#{@slug}/logout"}><.button>Sign out</.button></.form>
     </div>
   </header>
+  <section class="flex flex-wrap items-start gap-3" aria-label="App settings">
+    <.pwa_install />
+    <div
+      id="pwa-notifications"
+      phx-update="ignore"
+      data-push-url={~p"/f/#{@slug}/push"}
+      data-vapid-key={Redus.Push.public_key() || ""}
+    >
+      <button type="button" class="btn btn-soft" data-push-toggle hidden>
+        Enable notifications
+      </button>
+      <p class="text-sm" role="status" data-push-status></p>
+    </div>
+  </section>
   <Layouts.flash_group flash={@flash} />
   <section
     :if={@editing_avatar}

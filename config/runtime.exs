@@ -22,6 +22,25 @@ end
 
 config :redus, RedusWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+vapid = [
+  public_key: System.get_env("VAPID_PUBLIC_KEY"),
+  private_key: System.get_env("VAPID_PRIVATE_KEY"),
+  subject: System.get_env("VAPID_SUBJECT")
+]
+
+if Enum.any?(vapid, fn {_, value} -> value not in [nil, ""] end) do
+  with [public_key: public, private_key: private, subject: subject]
+       when is_binary(public) and is_binary(private) and is_binary(subject) <- vapid,
+       {:ok, <<4, _::512>>} <- Base.url_decode64(public, padding: false),
+       {:ok, <<_::256>>} <- Base.url_decode64(private, padding: false),
+       true <- String.starts_with?(subject, ["mailto:", "https://"]) do
+    config :web_push, :vapid, vapid
+  else
+    _ ->
+      raise "Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT together, or leave all unset."
+  end
+end
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :redus, RedusWeb.Endpoint,

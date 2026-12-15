@@ -51,6 +51,17 @@ defmodule Redus.AdminSession do
   end
 end
 
+defmodule Redus.PushSubscription do
+  use Ecto.Schema
+
+  schema "push_subscriptions" do
+    belongs_to :member_token, Redus.MemberToken
+    field :endpoint, :string, redact: true
+    field :p256dh, :string, redact: true
+    field :auth, :string, redact: true
+  end
+end
+
 defmodule Redus.Conversation do
   use Ecto.Schema
 

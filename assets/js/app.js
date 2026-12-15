@@ -24,6 +24,7 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/redus"
 import topbar from "../vendor/topbar"
+import {setupPWA} from "./pwa"
 
 const linkToken = document.querySelector("[data-link-token]")
 if (linkToken && window.location.hash) {
@@ -32,6 +33,7 @@ if (linkToken && window.location.hash) {
 }
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
+setupPWA(csrfToken)
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},

@@ -502,4 +502,23 @@ defmodule RedusWeb.CoreComponents do
   def translate_errors(errors, field) when is_list(errors) do
     for {^field, {msg, opts}} <- errors, do: translate_error({msg, opts})
   end
+
+  def pwa_install(assigns) do
+    ~H"""
+    <div id="pwa-install" phx-update="ignore" hidden>
+      <button type="button" class="btn btn-soft" data-pwa-install-button hidden>
+        Install Redus
+      </button>
+      <details data-pwa-install-help>
+        <summary class="cursor-pointer link">How to install Redus</summary>
+        <p data-pwa-ios hidden>
+          In the browser's Share menu, choose Add to Home Screen, then open Redus from its icon.
+        </p>
+        <p data-pwa-other hidden>
+          Open your browser's menu and choose Install app or Add to Home screen, if available.
+        </p>
+      </details>
+    </div>
+    """
+  end
 end

@@ -10,6 +10,9 @@ services:
       SECRET_KEY_BASE: "${SECRET_KEY_BASE:?Set SECRET_KEY_BASE in .env}"
       DATABASE_PATH: /app/data/redus.sqlite3
       TRUST_PROXY_CLIENT_IP: "${TRUST_PROXY_CLIENT_IP:-false}"
+      VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY:-}"
+      VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY:-}"
+      VAPID_SUBJECT: "${VAPID_SUBJECT:-}"
     volumes:
       - redus_data:/app/data
 

@@ -17,6 +17,21 @@ defmodule RedusWeb.Router do
     plug :no_store
   end
 
+  pipeline :push_browser do
+    plug :accepts, ["json"]
+    plug :fetch_session
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug :no_store
+  end
+
+  get "/sw.js", RedusWeb.PWAController, :worker
+
+  scope "/f/:family_slug", RedusWeb do
+    pipe_through :push_browser
+    post "/push", PWAController, :push
+  end
+
   scope "/f/:family_slug/media", RedusWeb do
     pipe_through :private_media
 

@@ -112,6 +112,16 @@ Admins sign in at `https://chat.example.org/f/rivera/admin/login`. Generate a si
 
 Members who forget their password can select **Forgot your password?** and enter their family slug and username. The admin panel shows one pending request per account under **Password reset requests**. An admin can dismiss it or generate a link and share it privately. Redus does not send the link automatically; it expires in 30 minutes and can be used once. To recover an admin account, rerun provisioning with the same slug and email and a new password. This invalidates that admin's existing sessions.
 
+## Install Redus and enable notifications
+
+Open Redus over HTTPS (`http://localhost` also works for local development). Select **Install Redus** when the browser offers it, or use its install menu. On iPhone or iPad, use **Share → Add to Home Screen**, then open Redus from that icon. Notifications on iPhone and iPad require the installed web app and iOS/iPadOS 16.4 or newer. Offline, Redus displays a reconnect page; it does not cache private chats, photos, or the admin panel.
+
+Web Push is optional. As the server operator, run `mix web_push.gen.vapid` from the project directory after fetching dependencies. Copy the generated keys to `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, and set `VAPID_SUBJECT` to a contact such as `mailto:admin@example.org`. Use the same keys across restarts and keep the private key in your restricted `.env` or process environment. After migrating an existing database, recreate the Compose app container or restart Phoenix with these variables. If you replace the VAPID keys, members must enable notifications again.
+
+Signed-in members can select **Enable notifications** in chat on each device. Redus sends a generic alert when that device is in the background or closed. The alert opens Redus and uses the existing session to reach the chat list. Disable notifications in the app or revoke permission in browser settings; signing out ends the subscription for that session. Delivery is best effort, and a notification already queued by the browser's provider may still appear as you switch to the foreground or sign out.
+
+The server needs outbound HTTPS access to the browser's push provider. Redus supports the registered endpoints for Firebase Cloud Messaging, Mozilla Push, and Apple Web Push. These providers receive delivery metadata, but the alert contains no member names, chat names, message text, or photos.
+
 ## Upgrade and back up
 
 Redus stores its SQLite database in the `redus_data` Compose volume. Run one app container per database, and keep the volume on local storage. Do not remove the volume during upgrades. Back up first, then stop the app, build the new image, run `bin/migrate` as above, and start the app again. Keep `.env` and database backups private and backed up separately.
