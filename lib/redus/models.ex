@@ -16,6 +16,7 @@ defmodule Redus.Member do
     field :username, :string
     field :password_hash, :string, redact: true
     field :status, :string, default: "pending"
+    field :reset_requested_at, :utc_datetime
   end
 end
 
@@ -68,6 +69,8 @@ defmodule Redus.Participant do
     belongs_to :family, Redus.Family, primary_key: true
     belongs_to :conversation, Redus.Conversation, primary_key: true
     belongs_to :member, Redus.Member, primary_key: true
+    field :history_after_id, :integer, default: 0
+    field :group_creator, :boolean, default: false
   end
 end
 
@@ -80,5 +83,28 @@ defmodule Redus.Message do
     belongs_to :member, Redus.Member
     field :body, :string
     timestamps(type: :utc_datetime)
+  end
+end
+
+defmodule Redus.MemberAvatar do
+  use Ecto.Schema
+
+  @primary_key false
+  schema "member_avatars" do
+    belongs_to :member, Redus.Member, primary_key: true
+    field :version, :string
+    field :data, :binary, redact: true
+  end
+end
+
+defmodule Redus.MessagePhoto do
+  use Ecto.Schema
+
+  @primary_key false
+  schema "message_photos" do
+    belongs_to :message, Redus.Message, primary_key: true
+    field :width, :integer
+    field :height, :integer
+    field :data, :binary, redact: true
   end
 end

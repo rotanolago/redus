@@ -11,10 +11,26 @@ defmodule RedusWeb.Router do
     plug :no_store
   end
 
+  pipeline :private_media do
+    plug :fetch_session
+    plug :put_secure_browser_headers, %{"referrer-policy" => "no-referrer"}
+    plug :no_store
+  end
+
+  scope "/f/:family_slug/media", RedusWeb do
+    pipe_through :private_media
+
+    get "/avatars/:member_id/:version", MediaController, :avatar
+    get "/photos/:message_id", MediaController, :photo
+  end
+
   scope "/", RedusWeb do
     pipe_through :browser
 
     get "/", AccessController, :home
+    post "/login", AccessController, :home_login
+    get "/request-password-reset", AccessController, :request_reset_form
+    post "/request-password-reset", AccessController, :request_reset
 
     scope "/f/:family_slug" do
       get "/login", AccessController, :member_form

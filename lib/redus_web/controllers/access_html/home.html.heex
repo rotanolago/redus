@@ -1,5 +1,52 @@
-<main class="mx-auto max-w-lg space-y-4 p-6 sm:py-16">
-  <h1 class="text-3xl font-bold">Redus</h1>
-  <p>Private family messaging on a server you control.</p>
-  <p>Use your family's sign-in address or ask your family admin for a signup link.</p>
+<main class="mx-auto max-w-md space-y-6 p-6 sm:py-16">
+  <header class="space-y-1">
+    <p class="text-sm font-semibold">Redus</p>
+    <h1 class="text-3xl font-bold">Sign in to your family chat</h1>
+    <p>Private family messaging on a server you control. No phone number needed.</p>
+  </header>
+  <p :if={@message} role="alert" class="alert alert-error">{@message}</p>
+  <.form for={%{}} action={~p"/login"} class="space-y-4">
+    <.input
+      name="family_slug"
+      type="text"
+      label="Family slug"
+      value={@family_slug}
+      placeholder="e.g. rivera"
+      autocapitalize="none"
+      spellcheck="false"
+      maxlength="40"
+      required
+    />
+    <.input
+      name="username"
+      type="text"
+      label="Username"
+      value={@username}
+      autocomplete="username"
+      autocapitalize="none"
+      spellcheck="false"
+      maxlength="32"
+      required
+    />
+    <.input
+      name="password"
+      type="password"
+      label="Password"
+      value=""
+      autocomplete="current-password"
+      required
+    />
+    <.button class="btn btn-primary w-full">Sign in</.button>
+  </.form>
+  <a
+    class="link"
+    href={
+      if @family_slug == "",
+        do: ~p"/request-password-reset",
+        else: ~p"/request-password-reset?#{[family_slug: @family_slug]}"
+    }
+  >
+    Forgot your password?
+  </a>
+  <p class="text-sm">New to Redus? Ask your family admin for a signup link.</p>
 </main>

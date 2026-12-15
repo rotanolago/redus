@@ -12,6 +12,7 @@ defmodule Redus.Application do
       Redus.Repo,
       {DNSCluster, query: Application.get_env(:redus, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Redus.PubSub},
+      {Task.Supervisor, name: Redus.ImageTasks, max_children: 2},
       Redus.RateLimit,
       RedusWeb.Endpoint
     ]

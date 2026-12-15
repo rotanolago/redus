@@ -6,6 +6,7 @@ defmodule Redus.Accounts do
 
   @session_seconds 7 * 24 * 60 * 60
   @reset_seconds 30 * 60
+  @reset_eligible_statuses ~w(approved pending suspended)
 
   def family(slug), do: Repo.get_by(Family, slug: slug)
 
@@ -122,16 +123,29 @@ defmodule Redus.Accounts do
   def member_from_session(slug, token) do
     with {:ok, digest} <- token_digest(token) do
       Repo.one(
-        from t in MemberToken,
-          join: m in assoc(t, :member),
-          join: f in assoc(m, :family),
-          where: f.slug == ^slug and m.status == "approved",
-          where: t.digest == ^digest and t.purpose == "session" and t.expires_at > ^now(),
-          select: m
+        from [_token, member, family] in member_session(digest),
+          where: family.slug == ^slug,
+          select: member
       )
     else
       _ -> nil
     end
+  end
+
+  def member_session_family(token) do
+    with {:ok, digest} <- token_digest(token) do
+      Repo.one(from [_token, _member, family] in member_session(digest), select: family.slug)
+    else
+      _ -> nil
+    end
+  end
+
+  defp member_session(digest) do
+    from token in MemberToken,
+      join: member in assoc(token, :member),
+      join: family in assoc(member, :family),
+      where: member.status == "approved",
+      where: token.digest == ^digest and token.purpose == "session" and token.expires_at > ^now()
   end
 
   def admin_from_session(slug, token) do
@@ -188,7 +202,7 @@ defmodule Redus.Accounts do
             Repo.update!(change(member, status: status))
 
           {%Member{status: "pending"} = member, "rejected"} ->
-            Repo.update!(change(member, status: status))
+            Repo.update!(change(member, status: status, reset_requested_at: nil))
 
           {%Member{status: "approved"} = member, "suspended"} ->
             Repo.update!(change(member, status: status))
@@ -204,11 +218,40 @@ defmodule Redus.Accounts do
     result
   end
 
+  def request_reset(slug, username) do
+    if :ok == validate_username(username) do
+      family_ids = from f in Family, where: f.slug == ^slug, select: f.id
+
+      request =
+        from m in Member,
+          where: m.family_id in subquery(family_ids),
+          where: fragment("lower(?)", m.username) == ^String.downcase(username),
+          where: m.status in @reset_eligible_statuses and is_nil(m.reset_requested_at)
+
+      Repo.update_all(request, set: [reset_requested_at: now()])
+    end
+
+    :ok
+  end
+
+  def dismiss_reset_request(%Admin{family_id: family_id}, member_id) do
+    request =
+      from m in Member,
+        where: m.family_id == ^family_id and m.id == ^member_id,
+        where: not is_nil(m.reset_requested_at)
+
+    case Repo.update_all(request, set: [reset_requested_at: nil]) do
+      {1, _} -> :ok
+      {0, _} -> {:error, :not_found}
+    end
+  end
+
   def issue_reset(%Admin{family_id: family_id}, member_id) do
     Repo.write_transaction(fn ->
       case member(family_id, member_id) do
-        %Member{id: id, status: status} when status in ["approved", "pending", "suspended"] ->
+        %Member{id: id, status: status} = member when status in @reset_eligible_statuses ->
           delete_tokens(id, "reset")
+          Repo.update!(change(member, reset_requested_at: nil))
           issue_member_token(id, "reset", @reset_seconds)
 
         _ ->
@@ -230,7 +273,7 @@ defmodule Redus.Accounts do
                ^id <- Repo.one(reset_grant(family_id, digest)) do
             delete_tokens(id, "reset")
             delete_tokens(id, "session")
-            Repo.update!(change(member, password_hash: hash))
+            Repo.update!(change(member, password_hash: hash, reset_requested_at: nil))
           else
             _ -> Repo.rollback(:invalid)
           end

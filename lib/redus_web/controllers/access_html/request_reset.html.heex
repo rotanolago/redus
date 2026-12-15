@@ -1,0 +1,32 @@
+<main class="mx-auto max-w-md space-y-5 p-6 sm:py-16">
+  <h1 class="text-2xl font-bold">Request a password reset</h1>
+  <p :if={@submitted} role="status" class="alert">
+    If your account can request a password reset, your family admin will see the request.
+    They can share a private reset link with you.
+  </p>
+  <.form :if={!@submitted} for={%{}} action={~p"/request-password-reset"} class="space-y-4">
+    <.input
+      name="family_slug"
+      type="text"
+      label="Family slug"
+      value={@family_slug}
+      autocapitalize="none"
+      spellcheck="false"
+      maxlength="40"
+      required
+    />
+    <.input
+      name="username"
+      type="text"
+      label="Username"
+      value=""
+      autocomplete="username"
+      autocapitalize="none"
+      spellcheck="false"
+      maxlength="32"
+      required
+    />
+    <.button class="btn btn-primary w-full">Send request</.button>
+  </.form>
+  <a href={~p"/"} class="link">Back to sign in</a>
+</main>

@@ -45,6 +45,13 @@
     </p>
     <.button variant="primary">Continue</.button>
   </.form>
+  <a
+    :if={@mode == :member}
+    class="link"
+    href={~p"/request-password-reset?#{[family_slug: @slug]}"}
+  >
+    Forgot your password?
+  </a>
   <a :if={@mode != :member} class="link" href={~p"/f/#{@slug}/login"}>Member sign in</a>
   <a :if={@mode == :member} class="link" href={~p"/f/#{@slug}/admin/login"}>Family admin sign in</a>
 </main>

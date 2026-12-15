@@ -4,7 +4,7 @@ Redus is self-hosted text messaging for families. Members sign in with a family-
 
 ## Run locally
 
-With Elixir and Erlang/OTP installed, open Terminal and change to the Redus directory (the one containing `mix.exs`). Run this once to install dependencies, create the SQLite database, and build assets:
+With Elixir, Erlang/OTP, and libvips installed, open Terminal and change to the Redus directory (the one containing `mix.exs`). On macOS, install the image tools with `brew install vips`. On Debian, install `libvips-tools` and `libheif-plugin-libde265`. Run this once to install dependencies, create the SQLite database, and build assets:
 
 ```sh
 mix setup
@@ -31,9 +31,47 @@ Start the app:
 mix phx.server
 ```
 
-Open the [local admin panel](http://localhost:4000/f/rivera/admin/login), sign in with `admin@example.test` and your password, and generate a signup link. Once you approve a member's request, they can use the [local member sign-in page](http://localhost:4000/f/rivera/login).
+Open the [local admin panel](http://localhost:4000/f/rivera/admin/login), sign in with `admin@example.test` and your password, and generate a signup link. Once you approve a member's request, they can sign in from the [local home page](http://localhost:4000/) using the family slug (`rivera`), their username, and their password.
 
-On later starts, just run `mix phx.server`. No Docker or separate database server is needed. Local data lives in `data/redus_dev.sqlite3`; `mix test` uses a separate database under `tmp/`.
+On later starts, just run `mix phx.server`. After updating Redus, stop the running server, run `mix ecto.migrate`, then start it again with `mix phx.server`. Refreshing the browser or relying on live code reloading does not start newly added background services, such as the image processor. No Docker or separate database server is needed. Local data lives in `data/redus_dev.sqlite3`; `mix test` uses a separate database under `tmp/`.
+
+If running outside Docker on a shared host, set `PLUG_TMPDIR` to a directory owned by the Redus process with permissions `0700`. Redus temporarily stages uploads there before processing them.
+
+## User and admin routes
+
+Replace `:family_slug` with the slug chosen when provisioning the family, such as `rivera`. Use `http://localhost:4000` for local development or your HTTPS hostname in production. There is no public family directory or family signup form.
+
+### Members
+
+| Route | What it does |
+| --- | --- |
+| `GET /` | Opens the member sign-in form with family slug, username, and password. If already signed in as a member, it opens that family's chat instead. |
+| `POST /login` | Signs the member in from the home page and opens their family's chat. |
+| `GET /f/:family_slug/login` | Opens the member sign-in form. Approved members sign in with their username and password. |
+| `GET` / `POST /request-password-reset` | Opens and submits **Forgot your password?** using a family slug and username. It does not disclose whether the account exists. |
+| `GET /f/:family_slug/join#<token>` | Opens the signup form from an invite link created by a family admin. New members must be approved before they can sign in. |
+| `GET /f/:family_slug/reset#<token>` | Opens the password reset form from a link created by a family admin. The link can be used once and expires in 30 minutes. |
+| `GET /f/:family_slug/chat` | Opens the signed-in member's chat list, where they can start direct conversations or create groups. |
+| `GET /f/:family_slug/chat/:conversation_id` | Opens a specific direct or group conversation. Only current participants can access it, and new group members only see messages sent after they joined. |
+| `POST /f/:family_slug/logout` | Ends the member session when they sign out from the app. |
+
+The sign-in, signup, and reset forms submit with `POST` to the same paths. Use the complete invite or reset link, including the `#<token>` part. The chat uses these private image routes automatically:
+
+| Route | What it does |
+| --- | --- |
+| `GET /f/:family_slug/media/avatars/:member_id/:version` | Loads a member's avatar for signed-in, approved members of the same family. |
+| `GET /f/:family_slug/media/photos/:message_id` | Loads an attached photo only if the signed-in member can read its message. |
+
+### Family admins
+
+| Route | What it does |
+| --- | --- |
+| `GET /f/:family_slug/admin/login` | Opens the separate admin sign-in form, which submits email and password with `POST` to the same path. |
+| `GET /f/:family_slug/admin` | Opens the signed-in admin's panel for that family. |
+| `POST /f/:family_slug/admin` | Handles panel actions: create or revoke a signup link, approve, reject or suspend members, generate a password reset link, dismiss a reset request, or delete a group and its messages. |
+| `POST /f/:family_slug/admin/logout` | Ends the admin session when they sign out of the panel. |
+
+An admin session alone does not grant access to chat or private images. To use the messenger, sign in separately as an approved member. New families are created by the server operator, not from the web panel.
 
 ## Deploy with Docker Compose
 
@@ -70,7 +108,9 @@ printf '%s\n' "$admin_password" | docker compose run --rm -T \
 unset admin_password
 ```
 
-Admins sign in at `https://chat.example.org/f/rivera/admin/login`. Generate a signup link and share it with your family. After a member requests access, approve them in the panel. Members sign in at `https://chat.example.org/f/rivera/login`. For a member who forgets their password, generate a reset link and share it privately; it expires in 30 minutes and can be used once. To recover an admin account, rerun provisioning with the same slug and email and a new password. This invalidates that admin's existing sessions.
+Admins sign in at `https://chat.example.org/f/rivera/admin/login`. Generate a signup link and share it with your family. After a member requests access, approve them in the panel. Members can sign in from `https://chat.example.org/` or their family-specific sign-in link.
+
+Members who forget their password can select **Forgot your password?** and enter their family slug and username. The admin panel shows one pending request per account under **Password reset requests**. An admin can dismiss it or generate a link and share it privately. Redus does not send the link automatically; it expires in 30 minutes and can be used once. To recover an admin account, rerun provisioning with the same slug and email and a new password. This invalidates that admin's existing sessions.
 
 ## Upgrade and back up
 
@@ -103,5 +143,9 @@ docker compose run --rm app bin/migrate
 docker compose up -d app
 ```
 
-Messages are encrypted in transit with HTTPS, **not end to end**. Operators with database or backup access can read them. Groups have a fixed participant list; create a new group when the lineup changes.
+Messages are encrypted in transit with HTTPS, **not end to end**. Operators with database or backup access can read them. Use **Add members** inside a group chat to add approved members of your family. New participants only see messages sent after they join.
+
+Either participant can delete a direct conversation. Group creators can delete their groups from chat, and family admins can delete any group in their family from the **Groups** section of the admin panel, including older groups with no recorded creator. Deleting a chat permanently removes every message from the live database for everyone. It doesn't remove copies from earlier backups.
+
+Use **Edit avatar** to manage your profile picture, or **Attach photo** in a chat to send one photo with an optional caption. Redus accepts JPEG, PNG, WebP, and iPhone HEIC images up to 10 MB, stores resized WebP copies in SQLite, and strips source metadata such as GPS location. Photos follow the conversation's history permissions and are removed from the live database when the chat is deleted. Existing backup commands include avatars and photos, so heavy photo use will grow the database and backups.
 

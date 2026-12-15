@@ -2,11 +2,47 @@
   <header class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-xl font-bold">Redus · {@slug}</h1>
-      <p class="text-sm">Signed in as {@member.username}</p>
+      <p class="text-sm">
+        <.member_avatar
+          name={@member.username}
+          member_id={@member.id}
+          versions={@avatars}
+          slug={@slug}
+        /> Signed in as {@member.username}
+      </p>
     </div>
-    <.form for={%{}} action={~p"/f/#{@slug}/logout"}><.button>Sign out</.button></.form>
+    <div class="flex flex-wrap gap-2">
+      <.button phx-click="toggle_avatar" aria-expanded={to_string(@editing_avatar)}>
+        {if @editing_avatar, do: "Close avatar settings", else: "Edit avatar"}
+      </.button>
+      <.form for={%{}} action={~p"/f/#{@slug}/logout"}><.button>Sign out</.button></.form>
+    </div>
   </header>
   <Layouts.flash_group flash={@flash} />
+  <section
+    :if={@editing_avatar}
+    class="space-y-2 rounded-box bg-base-200 p-3"
+    aria-label="Profile avatar"
+  >
+    <.form
+      for={%{}}
+      id="avatar-form"
+      phx-change="validate_upload"
+      phx-submit="save_avatar"
+      class="space-y-2"
+    >
+      <.image_picker upload={@uploads.avatar} label="Avatar image" />
+      <.button variant="primary">Save avatar</.button>
+      <button
+        :if={@avatars[@member.id]}
+        type="button"
+        class="btn btn-ghost"
+        phx-click="remove_avatar"
+      >
+        Remove avatar
+      </button>
+    </.form>
+  </section>
   <div class="grid gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
     <aside class={["space-y-4", @active && "hidden md:block"]}>
       <nav aria-label="Conversations" class="rounded-box bg-base-200 p-3">
@@ -20,6 +56,13 @@
             @active && @active.id == chat.id && "bg-base-300"
           ]}
         >
+          <.member_avatar
+            :if={chat.peer_id}
+            name={chat.title}
+            member_id={chat.peer_id}
+            versions={@avatars}
+            slug={@slug}
+          />
           {chat.title}
         </.link>
       </nav>
@@ -45,6 +88,12 @@
                   value={person.id}
                   class="checkbox checkbox-sm"
                 />
+                <.member_avatar
+                  name={person.username}
+                  member_id={person.id}
+                  versions={@avatars}
+                  slug={@slug}
+                />
                 {person.username}
               </label>
             </fieldset>
@@ -55,7 +104,67 @@
     </aside>
     <section :if={@active} class="flex min-h-[65vh] flex-col gap-3 rounded-box bg-base-200 p-4">
       <.link patch={~p"/f/#{@slug}/chat"} class="link md:hidden">All conversations</.link>
-      <h2 class="break-words text-xl font-semibold">{@active.title}</h2>
+      <header class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="break-words text-xl font-semibold">{@active.title}</h2>
+        <div class="flex flex-wrap gap-2">
+          <.button
+            :if={@active.group?}
+            phx-click="toggle_add_members"
+            aria-expanded={to_string(@adding_members)}
+            aria-controls={if @adding_members, do: "group-member-panel"}
+          >
+            Add members
+          </.button>
+          <button
+            :if={@active.deletable?}
+            type="button"
+            class="btn btn-error btn-soft"
+            phx-click="confirm_delete"
+          >
+            {if @active.group?, do: "Delete group", else: "Delete conversation"}
+          </button>
+        </div>
+      </header>
+      <section
+        :if={@confirming_delete}
+        aria-labelledby="delete-confirmation"
+        class="space-y-2 rounded-box border border-error bg-base-100 p-3"
+      >
+        <h3 id="delete-confirmation" class="font-semibold">
+          Delete {@active.title} for everyone?
+        </h3>
+        <p>
+          Every message in this chat will be permanently deleted for all participants. This cannot be undone.
+        </p>
+        <.button phx-click="cancel_delete">Cancel</.button>
+        <button type="button" class="btn btn-error" phx-click="delete_conversation">Permanently delete</button>
+      </section>
+      <div
+        :if={@adding_members}
+        id="group-member-panel"
+        class="space-y-2 rounded-box bg-base-100 p-3"
+      >
+        <p class="text-sm">New members can only see messages sent after they join.</p>
+        <p :if={@group_candidates == []}>No other approved family members to add.</p>
+        <.form
+          :if={@group_candidates != []}
+          for={%{}}
+          id="add-group-member"
+          phx-submit="add_group_member"
+          class="flex flex-wrap items-end gap-2"
+        >
+          <div class="space-y-1">
+            <label for="group-member" class="block text-sm font-semibold">Family member</label>
+            <select id="group-member" name="member_id" class="select" required>
+              <option value="">Choose a member</option>
+              <option :for={person <- @group_candidates} value={person.id}>
+                {person.username}
+              </option>
+            </select>
+          </div>
+          <.button variant="primary">Add to group</.button>
+        </.form>
+      </div>
       <ol
         id={"chat-history-#{@active.id}"}
         phx-hook=".History"
@@ -72,13 +181,28 @@
           class={["chat", if(message.member_id == @member.id, do: "chat-end", else: "chat-start")]}
         >
           <div class="chat-header">
+            <.member_avatar
+              name={message.author}
+              member_id={message.member_id}
+              versions={@avatars}
+              slug={@slug}
+            />
             {message.author}
             <time class="text-xs opacity-70" datetime={DateTime.to_iso8601(message.at)}>
               {Calendar.strftime(message.at, "%d %b %H:%M")} UTC
             </time>
           </div>
-          <div class="chat-bubble whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {message.body}
+          <div class="chat-bubble space-y-2 [overflow-wrap:anywhere]">
+            <img
+              :if={message.photo_width}
+              src={~p"/f/#{@slug}/media/photos/#{message.id}"}
+              width={message.photo_width}
+              height={message.photo_height}
+              alt={"Photo from #{message.author}"}
+              loading="lazy"
+              class="h-auto max-h-96 max-w-full rounded-box object-contain"
+            />
+            <p :if={message.body != ""} class="whitespace-pre-wrap">{message.body}</p>
           </div>
         </li>
       </ol>
@@ -102,20 +226,23 @@
       <.form
         for={%{}}
         id={"composer-#{@active.id}"}
+        phx-change="validate_upload"
         phx-submit="send"
         phx-hook=".Composer"
-        class="flex items-end gap-2"
+        class="space-y-2"
       >
-        <label class="sr-only" for="chat-body">Message</label>
-        <textarea
-          id="chat-body"
-          name="body"
-          class="textarea w-full"
-          rows="2"
-          placeholder="Write a message"
-          required
-        ></textarea>
-        <.button variant="primary">Send</.button>
+        <div class="flex items-end gap-2">
+          <label class="sr-only" for="chat-body">Message</label>
+          <textarea
+            id="chat-body"
+            name="body"
+            class="textarea w-full"
+            rows="2"
+            placeholder="Write a message or caption"
+          ></textarea>
+          <.button variant="primary">Send</.button>
+        </div>
+        <.image_picker upload={@uploads.photo} label="Attach photo" />
       </.form>
       <script :type={Phoenix.LiveView.ColocatedHook} name=".Composer">
         export default {

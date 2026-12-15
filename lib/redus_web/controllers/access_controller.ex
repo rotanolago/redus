@@ -1,9 +1,28 @@
 defmodule RedusWeb.AccessController do
   use RedusWeb, :controller
 
-  alias Redus.{Accounts, RateLimit}
+  alias Redus.{Accounts, Chat, RateLimit}
 
-  def home(conn, _), do: render(conn, :home)
+  def home(conn, _) do
+    case Accounts.member_session_family(get_session(conn, :member_token)) do
+      nil -> render_home(conn)
+      slug -> redirect(conn, to: ~p"/f/#{slug}/chat")
+    end
+  end
+
+  def home_login(conn, params), do: login(conn, params, :member, :home)
+
+  def request_reset_form(conn, params) do
+    render(conn, :request_reset, family_slug: family_input(params), submitted: false)
+  end
+
+  def request_reset(conn, params) do
+    limited(conn, :request_reset, fn ->
+      Accounts.request_reset(family_input(params), form_value(params["username"], 32))
+      render(conn, :request_reset, family_slug: "", submitted: true)
+    end)
+  end
+
   def member_form(conn, _), do: form(conn, :member)
   def admin_form(conn, _), do: form(conn, :admin)
   def join_form(conn, _), do: form(conn, :join)
@@ -12,15 +31,18 @@ defmodule RedusWeb.AccessController do
   def member_login(conn, params), do: login(conn, params, :member)
   def admin_login(conn, params), do: login(conn, params, :admin)
 
-  defp login(conn, params, role) do
-    slug = slug(conn)
+  defp login(conn, params, role, source \\ :family) do
+    slug = if source == :home, do: family_input(params), else: slug(conn)
+
+    username =
+      if source == :home, do: form_value(params["username"], 32), else: params["username"]
 
     limited(conn, role, fn ->
       family = Accounts.family(slug)
 
       result =
         case role do
-          :member -> Accounts.member_login(family, params["username"], params["password"])
+          :member -> Accounts.member_login(family, username, params["password"])
           :admin -> Accounts.admin_login(family, params["email"], params["password"])
         end
 
@@ -40,7 +62,11 @@ defmodule RedusWeb.AccessController do
                 "Sign-in failed. Check your credentials or ask your family admin about approval.",
               else: "Sign-in failed. Check your email and password."
 
-          conn |> put_status(:unauthorized) |> form(role, message)
+          conn = put_status(conn, :unauthorized)
+
+          if source == :home,
+            do: render_home(conn, slug, username, message),
+            else: form(conn, role, message)
       end
     end)
   end
@@ -105,6 +131,16 @@ defmodule RedusWeb.AccessController do
           Accounts.rotate_invite(admin, :revoke)
           conn |> put_flash(:info, "Signup link revoked.") |> redirect(to: ~p"/f/#{slug}/admin")
 
+        {"delete_group", _} ->
+          with {:ok, id} <- positive_id(params["conversation_id"]),
+               :ok <- Chat.delete_group(admin, id) do
+            conn
+            |> put_flash(:info, "Group and all its messages deleted.")
+            |> redirect(to: ~p"/f/#{slug}/admin")
+          else
+            _ -> send_resp(conn, :not_found, "Group not available")
+          end
+
         {"reset", {:ok, id}} ->
           case Accounts.issue_reset(admin, id) do
             {:ok, token} ->
@@ -117,6 +153,17 @@ defmodule RedusWeb.AccessController do
 
             _ ->
               send_resp(conn, :not_found, "Member not available")
+          end
+
+        {"dismiss_reset_request", {:ok, id}} ->
+          case Accounts.dismiss_reset_request(admin, id) do
+            :ok ->
+              conn
+              |> put_flash(:info, "Password reset request dismissed.")
+              |> redirect(to: ~p"/f/#{slug}/admin")
+
+            _ ->
+              send_resp(conn, :not_found, "Request not available")
           end
 
         {status, {:ok, id}} when status in ["approved", "rejected", "suspended"] ->
@@ -139,13 +186,31 @@ defmodule RedusWeb.AccessController do
   end
 
   defp render_panel(conn, admin, link \\ nil, notice \\ nil) do
+    members = Accounts.list_members(admin)
+
     render(conn, :panel,
       slug: slug(conn),
-      members: Accounts.list_members(admin),
+      members: members,
+      reset_requests: Enum.reject(members, &is_nil(&1.reset_requested_at)),
+      groups: Chat.admin_groups(admin),
       link: link,
       notice: notice
     )
   end
+
+  defp render_home(conn, family_slug \\ "", username \\ "", message \\ nil) do
+    render(conn, :home, family_slug: family_slug, username: username, message: message)
+  end
+
+  defp family_input(params),
+    do: params["family_slug"] |> form_value(40) |> String.downcase(:ascii)
+
+  defp form_value(value, max_length) when is_binary(value) do
+    value = String.trim(value)
+    if byte_size(value) <= max_length and String.valid?(value), do: value, else: ""
+  end
+
+  defp form_value(_, _), do: ""
 
   defp form(conn, mode, message \\ nil) do
     render(conn, :access, mode: mode, slug: slug(conn), message: message)

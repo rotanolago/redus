@@ -16,6 +16,24 @@
     <input id="generated-link" type="text" value={@link} readonly class="input w-full" />
     <p class="text-sm">Copy and share this link outside Redus. It won't be shown again.</p>
   </div>
+  <section id="password-reset-requests" class="space-y-3">
+    <h2 class="text-xl font-semibold">Password reset requests</h2>
+    <p :if={@reset_requests == []}>No pending password reset requests.</p>
+    <ul class="divide-y divide-base-300">
+      <li
+        :for={member <- @reset_requests}
+        id={"reset-request-#{member.id}"}
+        class="flex flex-wrap items-center justify-between gap-2 py-3"
+      >
+        <strong>{member.username}</strong>
+        <.form for={%{}} action={~p"/f/#{@slug}/admin"} class="flex flex-wrap gap-2">
+          <input type="hidden" name="member_id" value={member.id} />
+          <.button name="action" value="reset">Generate reset link</.button>
+          <.button name="action" value="dismiss_reset_request">Dismiss</.button>
+        </.form>
+      </li>
+    </ul>
+  </section>
   <section class="space-y-3">
     <h2 class="text-xl font-semibold">Members and requests</h2>
     <p :if={@members == []}>No requests yet.</p>
@@ -32,6 +50,26 @@
             {label}
           </.button>
         </.form>
+      </li>
+    </ul>
+  </section>
+  <section class="space-y-3">
+    <h2 class="text-xl font-semibold">Groups</h2>
+    <p :if={@groups == []}>No groups yet.</p>
+    <ul class="divide-y divide-base-300">
+      <li :for={group <- @groups} class="py-3">
+        <details>
+          <summary class="cursor-pointer">Delete group: <strong>{group.name}</strong></summary>
+          <.form for={%{}} action={~p"/f/#{@slug}/admin"} class="mt-2 space-y-2">
+            <input type="hidden" name="conversation_id" value={group.id} />
+            <p>
+              Every message in this group will be permanently deleted for all participants. This cannot be undone.
+            </p>
+            <button type="submit" name="action" value="delete_group" class="btn btn-error">
+              Permanently delete group
+            </button>
+          </.form>
+        </details>
       </li>
     </ul>
   </section>

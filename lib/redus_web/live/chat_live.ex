@@ -1,14 +1,27 @@
 defmodule RedusWeb.ChatLive do
   use RedusWeb, :live_view
 
-  alias Redus.{Accounts, Chat}
+  alias Redus.{Accounts, Avatars, Chat, Image}
 
   @pubsub Redus.PubSub
 
   @impl true
   def mount(%{"family_slug" => slug}, session, socket) do
     token = session["member_token"]
-    socket = assign(socket, slug: slug, token: token, active: nil, messages: [], next: nil)
+
+    socket =
+      assign(socket,
+        slug: slug,
+        token: token,
+        active: nil,
+        messages: [],
+        next: nil,
+        adding_members: false,
+        group_candidates: [],
+        confirming_delete: false,
+        editing_avatar: false,
+        avatars: %{}
+      )
 
     authorized(socket, fn socket ->
       member = socket.assigns.member
@@ -17,10 +30,22 @@ defmodule RedusWeb.ChatLive do
         Phoenix.PubSub.subscribe(@pubsub, Accounts.member_topic(member.id))
         Phoenix.PubSub.subscribe(@pubsub, Accounts.session_topic(token))
         Phoenix.PubSub.subscribe(@pubsub, Chat.inbox_topic(member.family_id, member.id))
+        Phoenix.PubSub.subscribe(@pubsub, Avatars.topic(member.family_id))
         Process.send_after(self(), :check_session, 60_000)
       end
 
-      refresh_inbox(socket)
+      opts = [
+        accept: Image.extensions(),
+        max_entries: 1,
+        max_file_size: Image.max_input_bytes(),
+        auto_upload: true
+      ]
+
+      socket
+      |> allow_upload(:avatar, opts)
+      |> allow_upload(:photo, opts)
+      |> refresh_inbox()
+      |> refresh_avatars()
     end)
     |> then(&{:ok, &1})
   end
@@ -29,7 +54,11 @@ defmodule RedusWeb.ChatLive do
   def handle_params(params, _uri, socket) do
     socket =
       authorized(socket, fn socket ->
-        socket = unsubscribe_chat(socket)
+        socket =
+          socket
+          |> unsubscribe_chat()
+          |> cancel_entries(:photo)
+          |> assign(adding_members: false, group_candidates: [], confirming_delete: false)
 
         case socket.assigns.live_action do
           :index ->
@@ -88,19 +117,162 @@ defmodule RedusWeb.ChatLive do
      end)}
   end
 
+  def handle_event("toggle_add_members", _, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       case socket.assigns.active do
+         %{group?: true} ->
+           socket
+           |> assign(:adding_members, not socket.assigns.adding_members)
+           |> refresh_group_candidates()
+
+         _ ->
+           socket
+       end
+     end)}
+  end
+
+  def handle_event("add_group_member", params, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       with %{id: group_id, group?: true} <- socket.assigns.active,
+            {:ok, member_id} <- id(params["member_id"]),
+            {:ok, _} <- Chat.add_group_member(socket.assigns.member, group_id, member_id) do
+         socket |> refresh_group_candidates() |> put_flash(:info, "Member added to the group.")
+       else
+         {:error, :full} ->
+           put_flash(socket, :error, "This group has reached its 50-member limit.")
+
+         _ ->
+           socket
+           |> refresh_group_candidates()
+           |> put_flash(:error, "That member can't be added to this group.")
+       end
+     end)}
+  end
+
+  def handle_event("confirm_delete", _, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       case socket.assigns.active do
+         %{deletable?: true} -> assign(socket, :confirming_delete, true)
+         _ -> socket
+       end
+     end)}
+  end
+
+  def handle_event("cancel_delete", _, socket) do
+    {:noreply, assign(socket, :confirming_delete, false)}
+  end
+
+  def handle_event("delete_conversation", _, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       with true <- socket.assigns.confirming_delete,
+            %{id: id, deletable?: true} <- socket.assigns.active,
+            :ok <- Chat.delete_conversation(socket.assigns.member, id) do
+         socket
+         |> refresh_inbox()
+         |> put_flash(:info, "Conversation and all its messages deleted.")
+         |> push_patch(to: ~p"/f/#{socket.assigns.slug}/chat")
+       else
+         _ ->
+           socket
+           |> assign(:confirming_delete, false)
+           |> put_flash(:error, "This conversation could not be deleted.")
+       end
+     end)}
+  end
+
+  def handle_event("validate_upload", _, socket), do: {:noreply, socket}
+
+  def handle_event("cancel_image", %{"kind" => kind, "ref" => ref}, socket)
+      when kind in ["avatar", "photo"] do
+    upload = if kind == "avatar", do: :avatar, else: :photo
+    {:noreply, cancel_upload(socket, upload, ref)}
+  end
+
+  def handle_event("toggle_avatar", _, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       if socket.assigns.editing_avatar do
+         socket |> cancel_entries(:avatar) |> assign(:editing_avatar, false)
+       else
+         assign(socket, :editing_avatar, true)
+       end
+     end)}
+  end
+
+  def handle_event("save_avatar", _, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       case staged_image(socket, :avatar) do
+         {:ok, %Image{} = image} ->
+           authorized(socket, fn socket ->
+             case Avatars.replace(socket.assigns.member, image) do
+               :ok -> socket |> refresh_avatars() |> put_flash(:info, "Avatar updated.")
+               _ -> image_error(socket, :unavailable)
+             end
+           end)
+
+         {:ok, nil} ->
+           put_flash(socket, :error, "Choose an image for your avatar.")
+
+         {:error, reason} ->
+           image_error(socket, reason)
+       end
+     end)}
+  end
+
+  def handle_event("remove_avatar", _, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       case Avatars.remove(socket.assigns.member) do
+         :ok ->
+           socket
+           |> cancel_entries(:avatar)
+           |> refresh_avatars()
+           |> put_flash(:info, "Avatar removed.")
+
+         _ ->
+           image_error(socket, :unavailable)
+       end
+     end)}
+  end
+
   def handle_event("send", params, socket) do
     {:noreply,
      authorized(socket, fn socket ->
        with %{id: id} <- socket.assigns.active,
-            {:ok, _} <- Chat.send_message(socket.assigns.member, id, params["body"]) do
-         push_event(socket, "message-sent", %{body: params["body"]})
+            {:ok, image} <- staged_image(socket, :photo) do
+         body = params["body"] || ""
+
+         authorized(socket, fn socket ->
+           member = socket.assigns.member
+
+           result =
+             if image,
+               do: Chat.send_photo(member, id, body, image),
+               else: Chat.send_message(member, id, body)
+
+           case result do
+             {:ok, _} ->
+               push_event(socket, "message-sent", %{body: body})
+
+             {:error, :not_found} ->
+               unavailable(socket)
+
+             _ ->
+               put_flash(
+                 socket,
+                 :error,
+                 "Enter a message or attach a photo. Text is limited to 8,000 bytes."
+               )
+           end
+         end)
        else
-         _ ->
-           put_flash(
-             socket,
-             :error,
-             "Could not send. Messages must be nonempty and at most 8,000 bytes."
-           )
+         {:error, reason} -> image_error(socket, reason)
+         _ -> unavailable(socket)
        end
      end)}
   end
@@ -124,8 +296,35 @@ defmodule RedusWeb.ChatLive do
   end
 
   @impl true
-  def handle_info(:inbox_updated, socket), do: {:noreply, authorized(socket, &refresh_inbox/1)}
+  def handle_info(:inbox_updated, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       socket = refresh_inbox(socket)
+
+       case socket.assigns.active do
+         %{id: id} ->
+           if Enum.any?(socket.assigns.chats, &(&1.id == id)) do
+             socket
+           else
+             socket
+             |> put_flash(:info, "This conversation was deleted.")
+             |> push_patch(to: ~p"/f/#{socket.assigns.slug}/chat")
+           end
+
+         nil ->
+           socket
+       end
+     end)}
+  end
+
   def handle_info(:chat_updated, socket), do: {:noreply, authorized(socket, &refresh_chat/1)}
+
+  def handle_info(:avatars_updated, socket),
+    do: {:noreply, authorized(socket, &refresh_avatars/1)}
+
+  def handle_info(:group_members_updated, socket),
+    do: {:noreply, authorized(socket, &refresh_group_candidates/1)}
+
   def handle_info(:session_revoked, socket), do: {:noreply, authorized(socket, & &1)}
 
   def handle_info(:check_session, socket) do
@@ -144,6 +343,129 @@ defmodule RedusWeb.ChatLive do
     member = socket.assigns.member
     assign(socket, chats: Chat.conversations(member), people: Chat.people(member))
   end
+
+  defp refresh_avatars(socket),
+    do: assign(socket, :avatars, Avatars.versions(socket.assigns.member))
+
+  defp cancel_entries(socket, kind) do
+    Enum.reduce(socket.assigns.uploads[kind].entries, socket, &cancel_upload(&2, kind, &1.ref))
+  end
+
+  defp staged_image(socket, kind) do
+    upload = socket.assigns.uploads[kind]
+
+    cond do
+      upload_errors(upload) != [] or Enum.any?(upload.entries, &(upload_errors(upload, &1) != [])) ->
+        {:error, :invalid_image}
+
+      true ->
+        case uploaded_entries(socket, kind) do
+          {[], []} ->
+            {:ok, nil}
+
+          {[_], []} ->
+            [result] =
+              consume_uploaded_entries(socket, kind, fn %{path: path}, entry ->
+                case Image.normalize(path, entry.client_name, kind) do
+                  {:error, :busy} = error -> {:postpone, error}
+                  result -> {:ok, result}
+                end
+              end)
+
+            result
+
+          _ ->
+            {:error, :uploading}
+        end
+    end
+  end
+
+  defp image_error(socket, reason) do
+    message =
+      case reason do
+        :uploading -> "Wait for the image to finish uploading."
+        :busy -> "The server is processing other images. Try again shortly."
+        :unavailable -> "Image processing is unavailable."
+        _ -> "Could not use that image. Choose a valid JPEG, PNG, WebP or HEIC up to 10 MB."
+      end
+
+    put_flash(socket, :error, message)
+  end
+
+  attr :upload, :map, required: true
+  attr :label, :string, required: true
+
+  defp image_picker(assigns) do
+    ~H"""
+    <div class="space-y-2" id={"#{@upload.name}-picker"}>
+      <label for={@upload.ref} class="block text-sm font-semibold">{@label}</label>
+      <.live_file_input upload={@upload} class="file-input file-input-sm max-w-full" />
+      <p :for={error <- upload_errors(@upload)} class="text-sm text-error" role="alert">
+        {upload_error(error)}
+      </p>
+      <div :for={entry <- @upload.entries} class="flex flex-wrap items-center gap-2">
+        <.live_img_preview
+          :if={String.downcase(Path.extname(entry.client_name)) not in [".heic", ".heif"]}
+          entry={entry}
+          class="size-12 rounded object-contain"
+          alt="Selected image preview"
+        />
+        <span class="max-w-48 truncate text-sm">{entry.client_name}</span>
+        <progress
+          class="progress w-24"
+          value={entry.progress}
+          max="100"
+          aria-label="Image upload progress"
+        ></progress>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm"
+          phx-click="cancel_image"
+          phx-value-kind={@upload.name}
+          phx-value-ref={entry.ref}
+        >
+          Remove selection
+        </button>
+        <p :for={error <- upload_errors(@upload, entry)} class="text-sm text-error" role="alert">
+          {upload_error(error)}
+        </p>
+      </div>
+    </div>
+    """
+  end
+
+  defp upload_error(:too_large), do: "Images cannot exceed 10 MB."
+  defp upload_error(:too_many_files), do: "Choose only one image."
+  defp upload_error(_), do: "Choose a JPEG, PNG, WebP or HEIC image."
+
+  attr :name, :string, required: true
+  attr :member_id, :integer, required: true
+  attr :versions, :map, required: true
+  attr :slug, :string, required: true
+
+  defp member_avatar(assigns) do
+    ~H"""
+    <span
+      class="inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-base-300 align-middle text-xs font-semibold"
+      aria-hidden="true"
+    >
+      <img
+        :if={version = @versions[@member_id]}
+        src={~p"/f/#{@slug}/media/avatars/#{@member_id}/#{version}"}
+        alt=""
+        loading="lazy"
+        class="size-full object-cover"
+      />
+      <span :if={!@versions[@member_id]}>{String.first(@name) |> String.upcase()}</span>
+    </span>
+    """
+  end
+
+  defp refresh_group_candidates(%{assigns: %{adding_members: true, active: %{id: id}}} = socket) do
+    assign(socket, :group_candidates, Chat.group_candidates(socket.assigns.member, id))
+  end
+
+  defp refresh_group_candidates(socket), do: assign(socket, :group_candidates, [])
 
   defp unsubscribe_chat(socket) do
     if connected?(socket) and socket.assigns.active do

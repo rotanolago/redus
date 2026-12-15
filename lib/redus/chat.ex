@@ -1,18 +1,12 @@
 defmodule Redus.Chat do
   import Ecto.Query
 
-  alias Redus.{Conversation, Member, Message, Participant, Repo}
+  alias Redus.{Admin, Conversation, Image, Member, Message, MessagePhoto, Participant, Repo}
 
   @page_size 30
+  @group_limit 50
 
-  def people(%Member{family_id: family, id: me}) do
-    Repo.all(
-      from m in Member,
-        where: m.family_id == ^family and m.status == "approved" and m.id != ^me,
-        order_by: [asc: m.username],
-        select: %{id: m.id, username: m.username}
-    )
-  end
+  def people(%Member{} = member), do: Repo.all(people_query(member))
 
   def conversations(%Member{id: me} = member) do
     Repo.all(
@@ -24,7 +18,13 @@ defmodule Redus.Chat do
         left_join: person in Member,
         on: person.family_id == other.family_id and person.id == other.member_id,
         order_by: [desc: c.id],
-        select: %{id: c.id, title: coalesce(c.name, person.username)}
+        select: %{
+          id: c.id,
+          title: coalesce(c.name, person.username),
+          peer_id: person.id,
+          group?: is_nil(c.direct_key),
+          deletable?: not is_nil(c.direct_key) or p.group_creator
+        }
     )
   end
 
@@ -39,7 +39,8 @@ defmodule Redus.Chat do
     name = String.trim(name)
 
     if byte_size(name) in 1..100 and not String.contains?(name, <<0>>) and
-         length(others) in 1..49 and Enum.all?(others, &is_integer/1) and me not in others do
+         length(others) in 1..(@group_limit - 1) and Enum.all?(others, &is_integer/1) and
+         me not in others do
       create(member, Enum.sort(Enum.uniq([me | others])), %{name: name})
     else
       {:error, :invalid}
@@ -48,12 +49,81 @@ defmodule Redus.Chat do
 
   def group(_member, _name, _others), do: {:error, :invalid}
 
+  def group_candidates(%Member{family_id: family} = member, id) do
+    group = accessible_group(member, id)
+    participants = from p in participants(family, id), select: p.member_id
+
+    Repo.all(
+      from m in people_query(member),
+        where: exists(subquery(group)) and m.id not in subquery(participants)
+    )
+  end
+
+  def add_group_member(%Member{family_id: family} = member, id, new_id)
+      when is_integer(id) and is_integer(new_id) do
+    result =
+      Repo.write_transaction(fn ->
+        participants = participants(family, id)
+
+        with true <- Repo.exists?(accessible_group(member, id)),
+             true <- Repo.exists?(from m in people_query(member), where: m.id == ^new_id),
+             false <- Repo.exists?(from p in participants, where: p.member_id == ^new_id) do
+          if Repo.aggregate(participants, :count) >= @group_limit, do: Repo.rollback(:full)
+
+          # Chat writes and membership changes share the same SQLite write lock.
+          last_id =
+            from(m in Message, where: m.family_id == ^family and m.conversation_id == ^id)
+            |> Repo.aggregate(:max, :id)
+
+          Repo.insert!(%Participant{
+            family_id: family,
+            conversation_id: id,
+            member_id: new_id,
+            history_after_id: last_id || 0
+          })
+        else
+          _ -> Repo.rollback(:invalid)
+        end
+      end)
+
+    if match?({:ok, _}, result) do
+      Phoenix.PubSub.broadcast(Redus.PubSub, inbox_topic(family, new_id), :inbox_updated)
+      Phoenix.PubSub.broadcast(Redus.PubSub, topic(family, id), :group_members_updated)
+    end
+
+    result
+  end
+
+  def add_group_member(_member, _id, _new_id), do: {:error, :invalid}
+
+  def admin_groups(%Admin{family_id: family}) do
+    Repo.all(
+      from c in family_groups(family),
+        order_by: [asc: c.name, asc: c.id],
+        select: %{id: c.id, name: c.name}
+    )
+  end
+
+  def delete_group(%Admin{family_id: family}, id) when is_integer(id) do
+    delete_authorized(family, id, from(c in family_groups(family), where: c.id == ^id))
+  end
+
+  def delete_conversation(%Member{family_id: family} = member, id) when is_integer(id) do
+    authorized =
+      from [c, p] in accessible(member),
+        where: c.id == ^id and (not is_nil(c.direct_key) or p.group_creator)
+
+    delete_authorized(family, id, authorized)
+  end
+
   def history(%Member{} = member, id, before_id \\ nil) do
-    with %Conversation{} <- Repo.one(from [c, _] in accessible(member), where: c.id == ^id) do
+    if Repo.exists?(from [c, _] in accessible(member), where: c.id == ^id) do
       query =
-        from m in Message,
+        from [c, _, _, m] in readable_messages(member),
           join: author in assoc(m, :member),
-          where: m.family_id == ^member.family_id and m.conversation_id == ^id,
+          left_join: photo in MessagePhoto,
+          on: photo.message_id == m.id,
+          where: c.id == ^id,
           order_by: [desc: m.id],
           limit: ^(@page_size + 1),
           select: %{
@@ -61,31 +131,64 @@ defmodule Redus.Chat do
             member_id: m.member_id,
             author: author.username,
             body: m.body,
-            at: m.inserted_at
+            at: m.inserted_at,
+            photo_width: photo.width,
+            photo_height: photo.height
           }
 
-      query = if before_id, do: where(query, [m], m.id < ^before_id), else: query
+      query = if before_id, do: where(query, [_, _, _, m], m.id < ^before_id), else: query
       {page, remaining} = query |> Repo.all() |> Enum.split(@page_size)
       next = if remaining != [], do: List.last(page).id
       {:ok, Enum.reverse(page), next}
     else
-      _ -> {:error, :not_found}
+      {:error, :not_found}
     end
   end
 
-  def send_message(%Member{} = member, id, body) when is_binary(body) do
+  def photo(%Member{} = member, id) do
+    Repo.one(
+      from [_, _, _, m] in readable_messages(member),
+        join: photo in MessagePhoto,
+        on: photo.message_id == m.id,
+        where: m.id == ^id,
+        select: photo.data
+    )
+  end
+
+  def send_message(%Member{} = member, id, body), do: send_message(member, id, body, nil)
+
+  def send_photo(%Member{} = member, id, body, %Image{} = photo),
+    do: send_message(member, id, body, photo)
+
+  defp send_message(member, id, body, photo) when is_binary(body) do
     body = String.trim(body)
 
-    if byte_size(body) in 1..8000 and not String.contains?(body, <<0>>) do
+    if (not is_nil(photo) or body != "") and byte_size(body) <= 8000 and
+         not String.contains?(body, <<0>>) do
       result =
         Repo.write_transaction(fn ->
           with %Conversation{} <- Repo.one(from [c, _] in accessible(member), where: c.id == ^id) do
-            Repo.insert!(%Message{
-              family_id: member.family_id,
-              conversation_id: id,
-              member_id: member.id,
-              body: body
-            })
+            message =
+              Repo.insert!(%Message{
+                family_id: member.family_id,
+                conversation_id: id,
+                member_id: member.id,
+                body: body
+              })
+
+            if photo do
+              Repo.insert!(
+                %MessagePhoto{
+                  message_id: message.id,
+                  width: photo.width,
+                  height: photo.height,
+                  data: photo.data
+                },
+                log: false
+              )
+            end
+
+            message
           else
             _ -> Repo.rollback(:not_found)
           end
@@ -101,10 +204,29 @@ defmodule Redus.Chat do
     end
   end
 
-  def send_message(_member, _id, _body), do: {:error, :invalid}
+  defp send_message(_member, _id, _body, _photo), do: {:error, :invalid}
 
   def topic(family, conversation), do: "family:#{family}:conversation:#{conversation}"
   def inbox_topic(family, member), do: "family:#{family}:inbox:#{member}"
+
+  defp people_query(%Member{family_id: family, id: me}) do
+    from m in Member,
+      where: m.family_id == ^family and m.status == "approved" and m.id != ^me,
+      order_by: [asc: m.username],
+      select: %{id: m.id, username: m.username}
+  end
+
+  defp participants(family, id) do
+    from p in Participant, where: p.family_id == ^family and p.conversation_id == ^id
+  end
+
+  defp family_groups(family) do
+    from c in Conversation, where: c.family_id == ^family and is_nil(c.direct_key)
+  end
+
+  defp accessible_group(member, id) do
+    from [c, _] in accessible(member), where: c.id == ^id and is_nil(c.direct_key)
+  end
 
   defp accessible(%Member{family_id: family, id: me}) do
     from c in Conversation,
@@ -115,7 +237,43 @@ defmodule Redus.Chat do
       where: c.family_id == ^family and p.member_id == ^me and m.status == "approved"
   end
 
-  defp create(%Member{family_id: family}, ids, attrs) do
+  defp readable_messages(member) do
+    from [c, p, _] in accessible(member),
+      join: m in Message,
+      on: m.family_id == c.family_id and m.conversation_id == c.id and m.id > p.history_after_id
+  end
+
+  defp delete_authorized(family, id, authorized) do
+    result =
+      Repo.write_transaction(fn ->
+        unless Repo.exists?(authorized), do: Repo.rollback(:not_found)
+
+        participants = participants(family, id)
+        member_ids = Repo.all(from p in participants, select: p.member_id)
+
+        Repo.delete_all(
+          from m in Message, where: m.family_id == ^family and m.conversation_id == ^id
+        )
+
+        Repo.delete_all(participants)
+
+        {1, _} =
+          Repo.delete_all(from c in Conversation, where: c.family_id == ^family and c.id == ^id)
+
+        member_ids
+      end)
+
+    case result do
+      {:ok, member_ids} ->
+        notify_inboxes(family, member_ids)
+        :ok
+
+      error ->
+        error
+    end
+  end
+
+  defp create(%Member{family_id: family, id: creator}, ids, attrs) do
     result =
       Repo.write_transaction(fn ->
         approved =
@@ -138,17 +296,27 @@ defmodule Redus.Chat do
           end
 
         participants =
-          Enum.map(ids, &%{family_id: family, conversation_id: conversation.id, member_id: &1})
+          Enum.map(ids, fn id ->
+            %{
+              family_id: family,
+              conversation_id: conversation.id,
+              member_id: id,
+              group_creator: is_nil(input.direct_key) and id == creator
+            }
+          end)
 
         Repo.insert_all(Participant, participants, on_conflict: :nothing)
         conversation
       end)
 
-    if match?({:ok, _}, result) do
-      for id <- ids,
-          do: Phoenix.PubSub.broadcast(Redus.PubSub, inbox_topic(family, id), :inbox_updated)
-    end
+    if match?({:ok, _}, result), do: notify_inboxes(family, ids)
 
     result
+  end
+
+  defp notify_inboxes(family, member_ids) do
+    for id <- member_ids do
+      Phoenix.PubSub.broadcast(Redus.PubSub, inbox_topic(family, id), :inbox_updated)
+    end
   end
 end

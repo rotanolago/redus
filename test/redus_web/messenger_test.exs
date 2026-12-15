@@ -2,7 +2,20 @@ defmodule RedusWeb.MessengerTest do
   use RedusWeb.ConnCase
 
   import Phoenix.LiveViewTest
-  alias Redus.{Accounts, Chat, MemberToken, Repo}
+
+  alias Redus.{
+    Accounts,
+    Avatars,
+    Chat,
+    Conversation,
+    MediaFixtures,
+    MemberToken,
+    Message,
+    MessagePhoto,
+    Participant,
+    Repo
+  }
+
   import Ecto.Query
 
   @password "a long passphrase"
@@ -65,6 +78,86 @@ defmodule RedusWeb.MessengerTest do
     assert {:error, :invalid} = Accounts.register("rivera", invite, "bart", @password)
   end
 
+  test "the public landing page signs approved members into their own family's chat" do
+    member = approved("rivera", "homepage")
+    pending_admin = admin("patel")
+    invite = Accounts.rotate_invite(pending_admin, :rotate)
+    assert {:ok, _} = Accounts.register("patel", invite, member.username, @password)
+
+    home = html_response(get(build_conn(), ~p"/"), 200)
+    assert home =~ ~s(action="/login")
+    assert home =~ ~s(name="family_slug")
+    assert home =~ ~s(href="/request-password-reset")
+    assert html_response(get(recycle(admin_session("rivera")), ~p"/"), 200) =~ ~s(action="/login")
+
+    params = %{family_slug: " PATEL ", username: "homepage", password: @password}
+    denied = html_response(post(build_conn(), ~p"/login", params), 401)
+    assert denied =~ "Sign-in failed"
+    assert denied =~ ~s(value="patel")
+    assert denied =~ ~s(value="homepage")
+    refute denied =~ @password
+
+    signed_in = post(build_conn(), ~p"/login", %{params | family_slug: " RIVERA "})
+    assert redirected_to(signed_in) == ~p"/f/rivera/chat"
+    assert redirected_to(get(recycle(signed_in), ~p"/")) == ~p"/f/rivera/chat"
+
+    Repo.update_all(
+      from(t in MemberToken, where: t.member_id == ^member.id and t.purpose == "session"),
+      set: [expires_at: ~U[2000-01-01 00:00:00Z]]
+    )
+
+    assert html_response(get(recycle(signed_in), ~p"/"), 200) =~ ~s(action="/login")
+  end
+
+  test "reset requests are private to the family and can be dismissed or resolved" do
+    member = approved("rivera", "recover")
+    other = approved("patel", "recover")
+    rivera = admin_session("rivera")
+    patel = admin_session("patel")
+    request_path = ~p"/request-password-reset"
+    params = %{family_slug: "rivera", username: "RECOVER"}
+
+    prefilled = get(build_conn(), ~p"/request-password-reset?#{[family_slug: "rivera"]}")
+    assert html_response(prefilled, 200) =~ ~s(value="rivera")
+
+    for form <- [params, %{params | username: "unknown"}, %{params | family_slug: "unknown"}] do
+      response = html_response(post(build_conn(), request_path, form), 200)
+      assert response =~ "If your account can request a password reset"
+      refute response =~ "generated-link"
+    end
+
+    assert Repo.get!(Redus.Member, member.id).reset_requested_at
+    refute Repo.get!(Redus.Member, other.id).reset_requested_at
+
+    Repo.update!(
+      Ecto.Changeset.change(Repo.get!(Redus.Member, member.id),
+        reset_requested_at: ~U[2020-01-01 00:00:00Z]
+      )
+    )
+
+    assert response(post(build_conn(), request_path, params), 200)
+    assert Repo.get!(Redus.Member, member.id).reset_requested_at == ~U[2020-01-01 00:00:00Z]
+
+    marker = ~s(id="reset-request-#{member.id}")
+    assert html_response(get(recycle(rivera), ~p"/f/rivera/admin"), 200) =~ marker
+    refute html_response(get(recycle(patel), ~p"/f/patel/admin"), 200) =~ marker
+
+    dismiss = %{action: "dismiss_reset_request", member_id: to_string(member.id)}
+    assert response(post(recycle(patel), ~p"/f/patel/admin", dismiss), 404)
+
+    assert redirected_to(post(recycle(rivera), ~p"/f/rivera/admin", dismiss)) ==
+             ~p"/f/rivera/admin"
+
+    refute Repo.get!(Redus.Member, member.id).reset_requested_at
+    assert redirected_to(login("rivera", member.username)) == ~p"/f/rivera/chat"
+
+    assert response(post(build_conn(), request_path, params), 200)
+    token = admin_link(rivera, "rivera", "reset", member.id)
+    refute html_response(get(recycle(rivera), ~p"/f/rivera/admin"), 200) =~ marker
+    assert {:ok, _} = Accounts.reset_password("rivera", token, @new_password)
+    assert {:error, :invalid} = Accounts.reset_password("rivera", token, @password)
+  end
+
   test "private direct and group chat persists, paginates, and stops on suspension" do
     alice = approved("rivera", "alice")
     bob = approved("rivera", "bob")
@@ -109,10 +202,149 @@ defmodule RedusWeb.MessengerTest do
     assert {:ok, _, history} = live(bob_conn, path)
     assert history =~ "&lt;script&gt;hi&lt;/script&gt;"
 
+    render_submit(sender, "send", %{"body" => "Hola\nhijilunis"})
+    messages = receiver |> render() |> LazyHTML.from_fragment()
+
+    assert messages
+           |> LazyHTML.query(".chat-bubble > p.whitespace-pre-wrap")
+           |> Enum.any?(&(LazyHTML.text(&1) == "Hola\nhijilunis"))
+
+    refute has_element?(receiver, ".chat-bubble.whitespace-pre-wrap")
+
     assert {:ok, _} = Accounts.set_status(admin("rivera"), bob.id, "suspended")
     assert_redirect(receiver, ~p"/f/rivera/login")
     assert {:error, {:redirect, %{to: "/f/rivera/login"}}} = live(bob_conn, path)
     assert {:error, :not_found} = Chat.send_message(bob, dm.id, "still suspended")
+  end
+
+  test "an existing group participant can add a family member without sharing old messages" do
+    alice = approved("rivera", "alice")
+    bob = approved("rivera", "bob")
+    eve = approved("rivera", "eve")
+    outsider = approved("patel", "outsider")
+    suspended = approved("rivera", "suspended")
+    assert {:ok, _} = Accounts.set_status(admin("rivera"), suspended.id, "suspended")
+
+    assert {:ok, group} = Chat.group(alice, "Weekend plans", [bob.id])
+    assert {:ok, earlier} = Chat.send_message(alice, group.id, "Before Eve joined")
+    assert {:error, :invalid} = Chat.add_group_member(eve, group.id, outsider.id)
+    assert {:error, :invalid} = Chat.add_group_member(bob, group.id, outsider.id)
+    assert {:error, :invalid} = Chat.add_group_member(bob, group.id, suspended.id)
+
+    assert {:ok, dm} = Chat.direct(alice, bob.id)
+    assert {:error, :invalid} = Chat.add_group_member(bob, dm.id, eve.id)
+
+    path = ~p"/f/rivera/chat/#{group.id}"
+    assert {:ok, group_view, _} = live(recycle(login("rivera", "bob")), path)
+    assert {:ok, inbox, _} = live(recycle(login("rivera", "eve")), ~p"/f/rivera/chat")
+    refute has_element?(inbox, "a", "Weekend plans")
+
+    render_click(element(group_view, "button", "Add members"))
+    assert has_element?(group_view, "#group-member option[value='#{eve.id}']", "eve")
+    refute has_element?(group_view, "#group-member option[value='#{alice.id}']")
+    refute has_element?(group_view, "#group-member option[value='#{suspended.id}']")
+
+    assert render_submit(form(group_view, "#add-group-member", %{member_id: eve.id})) =~
+             "Member added to the group."
+
+    refute has_element?(group_view, "#group-member option[value='#{eve.id}']")
+    assert has_element?(inbox, "a", "Weekend plans")
+    assert {:ok, [], nil} = Chat.history(eve, group.id, earlier.id + 1)
+
+    assert {:ok, _} = Chat.send_message(eve, group.id, "After Eve joined")
+    assert {:ok, [%{body: "After Eve joined"}], nil} = Chat.history(eve, group.id)
+    assert {:error, :invalid} = Chat.add_group_member(bob, group.id, eve.id)
+
+    assert {:ok, _, history} = live(recycle(login("rivera", "eve")), path)
+    assert history =~ "After Eve joined"
+    refute history =~ "Before Eve joined"
+    assert render(group_view) =~ "Before Eve joined"
+  end
+
+  test "confirming direct conversation deletion removes every page for both participants" do
+    alice = approved("rivera", "alice")
+    bob = approved("rivera", "bob")
+    eve = approved("rivera", "eve")
+    assert {:ok, dm} = Chat.direct(alice, bob.id)
+    assert {:ok, group} = Chat.group(alice, "Keep this group", [bob.id])
+    assert {:ok, _} = Chat.send_message(alice, group.id, "Keep this message")
+    for n <- 1..31, do: assert({:ok, _} = Chat.send_message(alice, dm.id, "Delete message #{n}"))
+
+    assert {:error, :not_found} = Chat.delete_conversation(eve, dm.id)
+    assert {:error, :not_found} = Chat.delete_group(admin("rivera"), dm.id)
+
+    path = ~p"/f/rivera/chat/#{dm.id}"
+    assert {:ok, alice_chat, _} = live(recycle(login("rivera", "alice")), path)
+    assert {:ok, bob_chat, _} = live(recycle(login("rivera", "bob")), path)
+
+    render_click(bob_chat, "delete_conversation")
+    assert Repo.get(Conversation, dm.id)
+
+    assert render_click(element(bob_chat, "button", "Delete conversation")) =~
+             "permanently deleted for all participants"
+
+    render_click(element(bob_chat, "button", "Cancel"))
+    refute has_element?(bob_chat, "button", "Permanently delete")
+    assert Repo.get(Conversation, dm.id)
+
+    render_click(element(bob_chat, "button", "Delete conversation"))
+    render_click(element(bob_chat, "button", "Permanently delete"))
+    assert_patch(bob_chat, ~p"/f/rivera/chat")
+    assert_patch(alice_chat, ~p"/f/rivera/chat")
+    refute has_element?(alice_chat, "a", "bob")
+    refute has_element?(bob_chat, "a", "alice")
+
+    refute Repo.exists?(from m in Message, where: m.conversation_id == ^dm.id)
+    refute Repo.exists?(from p in Participant, where: p.conversation_id == ^dm.id)
+    refute Repo.get(Conversation, dm.id)
+    assert {:error, :not_found} = Chat.send_message(alice, dm.id, "Stale chat")
+    assert {:ok, [%{body: "Keep this message"}], nil} = Chat.history(bob, group.id)
+  end
+
+  test "only the creator or an admin from the group's family can delete a group" do
+    alice = approved("rivera", "alice")
+    bob = approved("rivera", "bob")
+    assert {:ok, group} = Chat.group(bob, "New group", [alice.id])
+    assert {:ok, _} = Chat.send_message(alice, group.id, "Remove this message")
+
+    assert {:ok, participant, _} =
+             live(recycle(login("rivera", "alice")), ~p"/f/rivera/chat/#{group.id}")
+
+    refute has_element?(participant, "button", "Delete group")
+    assert {:error, :not_found} = Chat.delete_conversation(alice, group.id)
+
+    assert {:ok, creator, _} =
+             live(recycle(login("rivera", "bob")), ~p"/f/rivera/chat/#{group.id}")
+
+    render_click(element(creator, "button", "Delete group"))
+    render_click(element(creator, "button", "Permanently delete"))
+    assert_patch(participant, ~p"/f/rivera/chat")
+    refute Repo.exists?(from m in Message, where: m.conversation_id == ^group.id)
+
+    assert {:ok, legacy} = Chat.group(alice, "Older group", [bob.id])
+
+    Repo.update_all(from(p in Participant, where: p.conversation_id == ^legacy.id),
+      set: [group_creator: false]
+    )
+
+    assert {:ok, _} = Chat.send_message(bob, legacy.id, "Private older history")
+    assert {:error, :not_found} = Chat.delete_conversation(alice, legacy.id)
+
+    params = %{action: "delete_group", conversation_id: to_string(legacy.id)}
+
+    assert response(post(recycle(admin_session("patel")), ~p"/f/patel/admin", params), 404) =~
+             "Group not available"
+
+    admin_conn = admin_session("rivera")
+    html = html_response(get(recycle(admin_conn), ~p"/f/rivera/admin"), 200)
+    assert html =~ "Older group"
+    refute html =~ "Private older history"
+
+    assert redirected_to(post(recycle(admin_conn), ~p"/f/rivera/admin", params)) ==
+             ~p"/f/rivera/admin"
+
+    refute Repo.exists?(from m in Message, where: m.conversation_id == ^legacy.id)
+    refute Repo.get(Conversation, legacy.id)
   end
 
   test "reset links expire, cannot cross families, and are consumed on use" do
@@ -163,6 +395,115 @@ defmodule RedusWeb.MessengerTest do
                """,
                [alice.family_id, dm.id, eve.id]
              )
+  end
+
+  test "avatars can be replaced and removed and are served only to approved family members" do
+    alice = approved("rivera", "alice")
+    bob = approved("rivera", "bob")
+    approved("patel", "eve")
+    alice_conn = recycle(login("rivera", "alice"))
+    bob_conn = recycle(login("rivera", "bob"))
+    assert {:ok, view, _} = live(alice_conn, ~p"/f/rivera/chat")
+    render_click(element(view, "button", "Edit avatar"))
+
+    upload_image(view, "#avatar-form", :avatar, "avatar.png", "image/png", MediaFixtures.png())
+    render_submit(form(view, "#avatar-form"))
+    version = Avatars.versions(alice)[alice.id]
+    assert is_binary(version)
+    path = ~p"/f/rivera/media/avatars/#{alice.id}/#{version}"
+    assert has_element?(view, "img[src='#{path}']")
+
+    response_conn = get(put_req_header(bob_conn, "accept", "image/webp"), path)
+    assert <<"RIFF", _::32, "WEBP", _::binary>> = response(response_conn, 200)
+    assert get_resp_header(response_conn, "content-type") == ["image/webp"]
+    assert get_resp_header(response_conn, "cache-control") == ["no-store"]
+    assert get_resp_header(response_conn, "x-content-type-options") == ["nosniff"]
+    assert response(get(build_conn(), path), 404)
+    assert response(get(recycle(admin_session("rivera")), path), 404)
+    outsider = recycle(login("patel", "eve"))
+    assert response(get(outsider, ~p"/f/patel/media/avatars/#{alice.id}/#{version}"), 404)
+
+    upload_image(
+      view,
+      "#avatar-form",
+      :avatar,
+      "replacement.heic",
+      "image/heic",
+      MediaFixtures.heic()
+    )
+
+    render_submit(form(view, "#avatar-form"))
+    replacement = Avatars.versions(alice)[alice.id]
+    refute replacement == version
+    assert response(get(bob_conn, path), 404)
+    new_path = ~p"/f/rivera/media/avatars/#{alice.id}/#{replacement}"
+    assert response(get(bob_conn, new_path), 200)
+
+    assert {:ok, _} = Accounts.set_status(admin("rivera"), bob.id, "suspended")
+    assert response(get(bob_conn, new_path), 404)
+    render_click(element(view, "button", "Remove avatar"))
+    assert response(get(alice_conn, new_path), 404)
+    refute Avatars.versions(alice)[alice.id]
+  end
+
+  test "photo messages follow group history permissions and are deleted with the chat" do
+    alice = approved("rivera", "alice")
+    bob = approved("rivera", "bob")
+    eve = approved("rivera", "eve")
+    outsider = approved("patel", "outsider")
+    assert {:ok, group} = Chat.group(alice, "Photo group", [bob.id])
+    assert {:ok, direct} = Chat.direct(alice, bob.id)
+
+    alice_conn = recycle(login("rivera", "alice"))
+    bob_conn = recycle(login("rivera", "bob"))
+    path = ~p"/f/rivera/chat/#{group.id}"
+    assert {:ok, sender, _} = live(alice_conn, path)
+    assert {:ok, receiver, _} = live(bob_conn, path)
+
+    composer = "#composer-#{group.id}"
+    upload_image(sender, composer, :photo, "holiday.png", "image/png", MediaFixtures.png())
+    render_submit(form(sender, composer, %{body: ""}))
+
+    assert {:ok, [%{id: photo_id, body: "", photo_width: 16, photo_height: 24}], nil} =
+             Chat.history(bob, group.id)
+
+    url = ~p"/f/rivera/media/photos/#{photo_id}"
+    assert has_element?(receiver, "img[src='#{url}']")
+    assert response(get(bob_conn, url), 200)
+    assert response(get(build_conn(), url), 404)
+    assert response(get(recycle(admin_session("rivera")), url), 404)
+
+    eve_conn = recycle(login("rivera", "eve"))
+    assert response(get(eve_conn, url), 404)
+    assert {:ok, _} = Chat.add_group_member(alice, group.id, eve.id)
+    assert response(get(eve_conn, url), 404)
+    assert Chat.photo(outsider, photo_id) == nil
+
+    upload_image(sender, composer, :photo, "cancel.png", "image/png", MediaFixtures.png())
+    render_click(element(sender, "button", "Remove selection"))
+    render_submit(form(sender, composer, %{body: ""}))
+    assert Repo.aggregate(MessagePhoto, :count) == 1
+
+    upload_image(sender, composer, :photo, "do-not-carry.png", "image/png", MediaFixtures.png())
+    render_patch(sender, ~p"/f/rivera/chat/#{direct.id}")
+    direct_composer = "#composer-#{direct.id}"
+    render_submit(form(sender, direct_composer, %{body: "Text only"}))
+    assert {:ok, [%{body: "Text only", photo_width: nil}], nil} = Chat.history(bob, direct.id)
+
+    upload_image(sender, direct_composer, :photo, "photo.png", "image/png", MediaFixtures.png())
+    render_submit(form(sender, direct_composer, %{body: "<script>caption</script>"}))
+    assert {:ok, _, rendered} = live(bob_conn, ~p"/f/rivera/chat/#{direct.id}")
+    assert rendered =~ "&lt;script&gt;caption&lt;/script&gt;"
+
+    assert :ok = Chat.delete_conversation(alice, group.id)
+    refute Repo.get(MessagePhoto, photo_id)
+    assert response(get(bob_conn, url), 404)
+    assert Repo.aggregate(MessagePhoto, :count) == 1
+  end
+
+  defp upload_image(view, form, kind, name, type, content) do
+    upload = file_input(view, form, kind, [%{name: name, type: type, content: content}])
+    render_upload(upload, name)
   end
 
   defp admin(slug) do
