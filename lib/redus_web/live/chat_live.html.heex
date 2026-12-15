@@ -1,0 +1,135 @@
+<main class="mx-auto max-w-6xl space-y-4 p-4">
+  <header class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-bold">Redus · {@slug}</h1>
+      <p class="text-sm">Signed in as {@member.username}</p>
+    </div>
+    <.form for={%{}} action={~p"/f/#{@slug}/logout"}><.button>Sign out</.button></.form>
+  </header>
+  <Layouts.flash_group flash={@flash} />
+  <div class="grid gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
+    <aside class={["space-y-4", @active && "hidden md:block"]}>
+      <nav aria-label="Conversations" class="rounded-box bg-base-200 p-3">
+        <h2 class="font-semibold">Conversations</h2>
+        <p :if={@chats == []} class="text-sm">No conversations yet.</p>
+        <.link
+          :for={chat <- @chats}
+          patch={~p"/f/#{@slug}/chat/#{chat.id}"}
+          class={[
+            "block break-words rounded-btn px-2 py-1 hover:bg-base-300",
+            @active && @active.id == chat.id && "bg-base-300"
+          ]}
+        >
+          {chat.title}
+        </.link>
+      </nav>
+      <div :if={@people != []} class="space-y-3 rounded-box bg-base-200 p-3">
+        <.form for={%{}} id="direct-form" phx-submit="direct" class="space-y-2">
+          <label for="direct-other" class="block font-semibold">Direct message</label>
+          <select name="other" id="direct-other" class="select w-full" required>
+            <option value="">Choose a member</option>
+            <option :for={person <- @people} value={person.id}>{person.username}</option>
+          </select>
+          <.button>Open chat</.button>
+        </.form>
+        <details>
+          <summary class="cursor-pointer font-semibold">New group</summary>
+          <.form for={%{}} id="group-form" phx-submit="group" class="mt-2 space-y-2">
+            <.input name="name" type="text" label="Group name" value="" maxlength="100" required />
+            <fieldset class="max-h-44 overflow-y-auto">
+              <legend class="text-sm font-semibold">Members</legend>
+              <label :for={person <- @people} class="flex items-center gap-2 p-1">
+                <input
+                  type="checkbox"
+                  name="participants[]"
+                  value={person.id}
+                  class="checkbox checkbox-sm"
+                />
+                {person.username}
+              </label>
+            </fieldset>
+            <.button>Create group</.button>
+          </.form>
+        </details>
+      </div>
+    </aside>
+    <section :if={@active} class="flex min-h-[65vh] flex-col gap-3 rounded-box bg-base-200 p-4">
+      <.link patch={~p"/f/#{@slug}/chat"} class="link md:hidden">All conversations</.link>
+      <h2 class="break-words text-xl font-semibold">{@active.title}</h2>
+      <ol
+        id={"chat-history-#{@active.id}"}
+        phx-hook=".History"
+        aria-live="polite"
+        class="max-h-[55dvh] flex-1 space-y-3 overflow-y-auto"
+      >
+        <li :if={@next}>
+          <.button phx-click="older">Load older messages</.button>
+        </li>
+        <li :if={@messages == []}>No messages yet.</li>
+        <li
+          :for={message <- @messages}
+          id={"message-#{message.id}"}
+          class={["chat", if(message.member_id == @member.id, do: "chat-end", else: "chat-start")]}
+        >
+          <div class="chat-header">
+            {message.author}
+            <time class="text-xs opacity-70" datetime={DateTime.to_iso8601(message.at)}>
+              {Calendar.strftime(message.at, "%d %b %H:%M")} UTC
+            </time>
+          </div>
+          <div class="chat-bubble whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {message.body}
+          </div>
+        </li>
+      </ol>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".History">
+        export default {
+          mounted() { this.el.scrollTop = this.el.scrollHeight },
+          beforeUpdate() {
+            this.first = this.el.querySelector("[id^='message-']")
+            this.offset = this.first?.offsetTop
+            this.atBottom = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 48
+          },
+          updated() {
+            if (this.first?.isConnected && this.first !== this.el.querySelector("[id^='message-']")) {
+              this.el.scrollTop += this.first.offsetTop - this.offset
+            } else if (this.atBottom) {
+              this.el.scrollTop = this.el.scrollHeight
+            }
+          }
+        }
+      </script>
+      <.form
+        for={%{}}
+        id={"composer-#{@active.id}"}
+        phx-submit="send"
+        phx-hook=".Composer"
+        class="flex items-end gap-2"
+      >
+        <label class="sr-only" for="chat-body">Message</label>
+        <textarea
+          id="chat-body"
+          name="body"
+          class="textarea w-full"
+          rows="2"
+          placeholder="Write a message"
+          required
+        ></textarea>
+        <.button variant="primary">Send</.button>
+      </.form>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".Composer">
+        export default {
+          mounted() {
+            this.handleEvent("message-sent", ({body}) => {
+              const input = this.el.elements.body
+              if (input.value === body) input.value = ""
+            })
+          }
+        }
+      </script>
+    </section>
+    <p :if={!@active} class="hidden rounded-box bg-base-200 p-4 md:block">
+      Select a conversation or start a new one.
+    </p>
+  </div>
+</main>

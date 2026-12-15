@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDUS_PORT:-4000}:4000"
+    environment:
+      PHX_HOST: "${PHX_HOST:?Set PHX_HOST in .env}"
+      SECRET_KEY_BASE: "${SECRET_KEY_BASE:?Set SECRET_KEY_BASE in .env}"
+      DATABASE_PATH: /app/data/redus.sqlite3
+      TRUST_PROXY_CLIENT_IP: "${TRUST_PROXY_CLIENT_IP:-false}"
+    volumes:
+      - redus_data:/app/data
+
+volumes:
+  redus_data:

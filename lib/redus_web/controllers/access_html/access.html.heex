@@ -1,0 +1,50 @@
+<main class="mx-auto max-w-md space-y-5 p-6 sm:py-16">
+  <a href="/" class="link">Redus</a>
+  <h1 class="text-2xl font-bold">{title(@mode)}</h1>
+  <p>Family: {@slug}</p>
+  <p :if={@message} role="status" class="alert">{@message}</p>
+  <.form for={%{}} action={action(@mode, @slug)} class="space-y-4">
+    <input
+      :if={@mode in [:join, :reset]}
+      type="hidden"
+      name="token"
+      value={assigns[:retry_token]}
+      data-link-token
+    />
+    <.input
+      :if={@mode in [:member, :join]}
+      name="username"
+      type="text"
+      label="Username"
+      value=""
+      autocomplete="username"
+      required
+    />
+    <.input
+      :if={@mode == :admin}
+      name="email"
+      type="email"
+      label="Email"
+      value=""
+      autocomplete="username"
+      required
+    />
+    <.input
+      name="password"
+      type="password"
+      label="Password"
+      value=""
+      autocomplete={if @mode in [:join, :reset], do: "new-password", else: "current-password"}
+      required
+    />
+    <p :if={@mode in [:join, :reset]} class="text-sm">
+      Use a password of 12–72 bytes. Non-ASCII characters may take more than one byte.
+    </p>
+    <p :if={@mode == :join} class="text-sm">
+      Usernames use 3–32 letters, digits, or underscores.
+    </p>
+    <.button variant="primary">Continue</.button>
+  </.form>
+  <a :if={@mode != :member} class="link" href={~p"/f/#{@slug}/login"}>Member sign in</a>
+  <a :if={@mode == :member} class="link" href={~p"/f/#{@slug}/admin/login"}>Family admin sign in</a>
+</main>

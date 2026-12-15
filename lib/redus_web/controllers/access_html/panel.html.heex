@@ -1,0 +1,38 @@
+<main class="mx-auto max-w-3xl space-y-6 p-6">
+  <header class="flex flex-wrap items-center justify-between gap-3">
+    <h1 class="text-2xl font-bold">Family admin · {@slug}</h1>
+    <.form for={%{}} action={~p"/f/#{@slug}/admin/logout"}>
+      <.button>Sign out</.button>
+    </.form>
+  </header>
+  <Layouts.flash_group flash={@conn.assigns.flash} />
+  <.form for={%{}} action={~p"/f/#{@slug}/admin"} class="flex flex-wrap gap-2">
+    <.button name="action" value="rotate_invite" variant="primary">Generate signup link</.button>
+    <.button name="action" value="revoke_invite">Revoke signup link</.button>
+  </.form>
+  <p class="text-sm">Generating a new link revokes the previous one.</p>
+  <div :if={@link} class="rounded-box bg-base-200 p-4" role="status">
+    <label for="generated-link" class="font-semibold">{@notice}</label>
+    <input id="generated-link" type="text" value={@link} readonly class="input w-full" />
+    <p class="text-sm">Copy and share this link outside Redus. It won't be shown again.</p>
+  </div>
+  <section class="space-y-3">
+    <h2 class="text-xl font-semibold">Members and requests</h2>
+    <p :if={@members == []}>No requests yet.</p>
+    <ul class="divide-y divide-base-300">
+      <li :for={member <- @members} class="flex flex-wrap items-center justify-between gap-2 py-3">
+        <span><strong>{member.username}</strong> · {member.status}</span>
+        <.form :if={member_actions(member.status) != []} for={%{}} action={~p"/f/#{@slug}/admin"}>
+          <input type="hidden" name="member_id" value={member.id} />
+          <.button
+            :for={{action, label} <- member_actions(member.status)}
+            name="action"
+            value={action}
+          >
+            {label}
+          </.button>
+        </.form>
+      </li>
+    </ul>
+  </section>
+</main>
