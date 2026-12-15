@@ -295,6 +295,21 @@ defmodule RedusWeb.ChatLive do
      end)}
   end
 
+  def handle_event("mark_read", params, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       with %{id: active_id} <- socket.assigns.active,
+            {:ok, ^active_id} <- id(params["conversation_id"]),
+            {:ok, message_id} <- id(params["message_id"]),
+            true <- Enum.any?(socket.assigns.messages, &(&1.id == message_id)),
+            :updated <- Chat.mark_read(socket.assigns.member, active_id, message_id) do
+         refresh_chats(socket)
+       else
+         _ -> socket
+       end
+     end)}
+  end
+
   @impl true
   def handle_info(:inbox_updated, socket) do
     {:noreply,
@@ -319,6 +334,8 @@ defmodule RedusWeb.ChatLive do
 
   def handle_info(:chat_updated, socket), do: {:noreply, authorized(socket, &refresh_chat/1)}
 
+  def handle_info(:unread_updated, socket), do: {:noreply, authorized(socket, &refresh_chats/1)}
+
   def handle_info(:avatars_updated, socket),
     do: {:noreply, authorized(socket, &refresh_avatars/1)}
 
@@ -340,9 +357,11 @@ defmodule RedusWeb.ChatLive do
   end
 
   defp refresh_inbox(socket) do
-    member = socket.assigns.member
-    assign(socket, chats: Chat.conversations(member), people: Chat.people(member))
+    socket |> refresh_chats() |> assign(:people, Chat.people(socket.assigns.member))
   end
+
+  defp refresh_chats(socket),
+    do: assign(socket, :chats, Chat.conversations(socket.assigns.member))
 
   defp refresh_avatars(socket),
     do: assign(socket, :avatars, Avatars.versions(socket.assigns.member))

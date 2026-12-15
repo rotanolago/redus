@@ -52,7 +52,7 @@
           :for={chat <- @chats}
           patch={~p"/f/#{@slug}/chat/#{chat.id}"}
           class={[
-            "block break-words rounded-btn px-2 py-1 hover:bg-base-300",
+            "flex items-center gap-2 rounded-btn px-2 py-1 hover:bg-base-300",
             @active && @active.id == chat.id && "bg-base-300"
           ]}
         >
@@ -63,7 +63,19 @@
             versions={@avatars}
             slug={@slug}
           />
-          {chat.title}
+          <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{chat.title}</span>
+          <span
+            :if={chat.unread_count > 0}
+            id={"unread-count-#{chat.id}"}
+            class="inline-grid aspect-square min-w-6 shrink-0 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-content tabular-nums"
+          >
+            <span aria-hidden="true">{chat.unread_count}</span>
+            <span class="sr-only">
+              {chat.unread_count} unread {if chat.unread_count == 1,
+                do: "message",
+                else: "messages"}
+            </span>
+          </span>
         </.link>
       </nav>
       <div :if={@people != []} class="space-y-3 rounded-box bg-base-200 p-3">
@@ -168,6 +180,8 @@
       <ol
         id={"chat-history-#{@active.id}"}
         phx-hook=".History"
+        data-conversation-id={@active.id}
+        data-latest-message-id={List.last(@messages, %{id: nil}).id}
         aria-live="polite"
         class="max-h-[55dvh] flex-1 space-y-3 overflow-y-auto"
       >
@@ -208,7 +222,27 @@
       </ol>
       <script :type={Phoenix.LiveView.ColocatedHook} name=".History">
         export default {
-          mounted() { this.el.scrollTop = this.el.scrollHeight },
+          mounted() {
+            this.el.scrollTop = this.el.scrollHeight
+            this.onVisibilityChange = () => this.markRead()
+            document.addEventListener("visibilitychange", this.onVisibilityChange)
+            this.markRead()
+          },
+          destroyed() { document.removeEventListener("visibilitychange", this.onVisibilityChange) },
+          disconnected() { this.isDisconnected = true },
+          reconnected() {
+            this.isDisconnected = false
+            this.lastRead = null
+            this.markRead()
+          },
+          markRead() {
+            const {conversationId, latestMessageId} = this.el.dataset
+            if (this.isDisconnected || document.visibilityState !== "visible" ||
+                !latestMessageId || latestMessageId === this.lastRead) return
+
+            this.lastRead = latestMessageId
+            this.pushEvent("mark_read", {conversation_id: conversationId, message_id: latestMessageId})
+          },
           beforeUpdate() {
             this.first = this.el.querySelector("[id^='message-']")
             this.offset = this.first?.offsetTop
@@ -220,6 +254,7 @@
             } else if (this.atBottom) {
               this.el.scrollTop = this.el.scrollHeight
             }
+            this.markRead()
           }
         }
       </script>

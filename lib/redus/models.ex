@@ -70,6 +70,7 @@ defmodule Redus.Participant do
     belongs_to :conversation, Redus.Conversation, primary_key: true
     belongs_to :member, Redus.Member, primary_key: true
     field :history_after_id, :integer, default: 0
+    field :last_read_message_id, :integer, default: 0
     field :group_creator, :boolean, default: false
   end
 end

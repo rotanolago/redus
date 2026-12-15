@@ -145,6 +145,8 @@ docker compose up -d app
 
 Messages are encrypted in transit with HTTPS, **not end to end**. Operators with database or backup access can read them. Use **Add members** inside a group chat to add approved members of your family. New participants only see messages sent after they join.
 
+Direct and group chats show an unread count for messages from other people, including photos. Opening a chat in a visible tab marks messages through the latest one shown as read; updates received while the tab is hidden stay unread until you return to that chat. Your read state is shared across devices. After migrating an existing database, visible messages from other people initially count as unread.
+
 Either participant can delete a direct conversation. Group creators can delete their groups from chat, and family admins can delete any group in their family from the **Groups** section of the admin panel, including older groups with no recorded creator. Deleting a chat permanently removes every message from the live database for everyone. It doesn't remove copies from earlier backups.
 
 Use **Edit avatar** to manage your profile picture, or **Attach photo** in a chat to send one photo with an optional caption. Redus accepts JPEG, PNG, WebP, and iPhone HEIC images up to 10 MB, stores resized WebP copies in SQLite, and strips source metadata such as GPS location. Photos follow the conversation's history permissions and are removed from the live database when the chat is deleted. Existing backup commands include avatars and photos, so heavy photo use will grow the database and backups.

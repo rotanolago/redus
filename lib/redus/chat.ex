@@ -9,6 +9,21 @@ defmodule Redus.Chat do
   def people(%Member{} = member), do: Repo.all(people_query(member))
 
   def conversations(%Member{id: me} = member) do
+    unread_count =
+      from m in Message,
+        where:
+          m.family_id == parent_as(:conversation).family_id and
+            m.conversation_id == parent_as(:conversation).id,
+        where:
+          m.id >
+            fragment(
+              "max(?, ?)",
+              parent_as(:participant).history_after_id,
+              parent_as(:participant).last_read_message_id
+            ),
+        where: m.member_id != ^me,
+        select: count()
+
     Repo.all(
       from [c, p] in accessible(member),
         left_join: other in Participant,
@@ -23,7 +38,8 @@ defmodule Redus.Chat do
           title: coalesce(c.name, person.username),
           peer_id: person.id,
           group?: is_nil(c.direct_key),
-          deletable?: not is_nil(c.direct_key) or p.group_creator
+          deletable?: not is_nil(c.direct_key) or p.group_creator,
+          unread_count: subquery(unread_count)
         }
     )
   end
@@ -155,6 +171,33 @@ defmodule Redus.Chat do
     )
   end
 
+  def mark_read(%Member{family_id: family, id: me} = member, conversation_id, message_id) do
+    readable =
+      from [c, _, _, m] in readable_messages(member),
+        where: c.id == ^conversation_id and m.id == ^message_id,
+        select: 1
+
+    marker =
+      from p in participants(family, conversation_id),
+        where: p.member_id == ^me and p.last_read_message_id < ^message_id,
+        where: exists(subquery(readable))
+
+    case Repo.update_all(marker, set: [last_read_message_id: message_id]) do
+      {1, _} ->
+        Phoenix.PubSub.broadcast_from(
+          Redus.PubSub,
+          self(),
+          inbox_topic(family, me),
+          :unread_updated
+        )
+
+        :updated
+
+      {0, _} ->
+        :unchanged
+    end
+  end
+
   def send_message(%Member{} = member, id, body), do: send_message(member, id, body, nil)
 
   def send_photo(%Member{} = member, id, body, %Image{} = photo),
@@ -188,17 +231,36 @@ defmodule Redus.Chat do
               )
             end
 
-            message
+            recipients =
+              Repo.all(
+                from p in participants(member.family_id, id),
+                  where: p.member_id != ^member.id,
+                  select: p.member_id
+              )
+
+            {message, recipients}
           else
             _ -> Repo.rollback(:not_found)
           end
         end)
 
-      if match?({:ok, _}, result) do
-        Phoenix.PubSub.broadcast(Redus.PubSub, topic(member.family_id, id), :chat_updated)
-      end
+      case result do
+        {:ok, {message, recipients}} ->
+          Phoenix.PubSub.broadcast(Redus.PubSub, topic(member.family_id, id), :chat_updated)
 
-      result
+          for recipient <- recipients do
+            Phoenix.PubSub.broadcast(
+              Redus.PubSub,
+              inbox_topic(member.family_id, recipient),
+              :unread_updated
+            )
+          end
+
+          {:ok, message}
+
+        error ->
+          error
+      end
     else
       {:error, :invalid}
     end
@@ -230,7 +292,9 @@ defmodule Redus.Chat do
 
   defp accessible(%Member{family_id: family, id: me}) do
     from c in Conversation,
+      as: :conversation,
       join: p in Participant,
+      as: :participant,
       on: p.family_id == c.family_id and p.conversation_id == c.id,
       join: m in Member,
       on: m.family_id == p.family_id and m.id == p.member_id,

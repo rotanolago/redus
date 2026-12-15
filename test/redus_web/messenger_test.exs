@@ -217,6 +217,55 @@ defmodule RedusWeb.MessengerTest do
     assert {:error, :not_found} = Chat.send_message(bob, dm.id, "still suspended")
   end
 
+  test "unread badges update live and a read marker clears only the delivered messages" do
+    alice = approved("rivera", "alice")
+    bob = approved("rivera", "bob")
+    eve = approved("rivera", "eve")
+    assert {:ok, dm} = Chat.direct(alice, bob.id)
+    assert {:ok, other} = Chat.direct(alice, eve.id)
+    assert {:ok, first} = Chat.send_message(alice, dm.id, "Existing message")
+    for n <- 1..30, do: assert({:ok, _} = Chat.send_message(bob, dm.id, "Own message #{n}"))
+    assert {:ok, foreign} = Chat.send_message(alice, other.id, "Not Bob's chat")
+
+    index = ~p"/f/rivera/chat"
+    path = ~p"/f/rivera/chat/#{dm.id}"
+    bob_conn = recycle(login("rivera", "bob"))
+    assert {:ok, inbox, _} = live(bob_conn, index)
+    assert {:ok, chat_view, _} = live(recycle(login("rivera", "bob")), path)
+    assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^1$/)
+    assert has_element?(chat_view, "#unread-count-#{dm.id} .sr-only", "1 unread message")
+
+    assert {:ok, latest} = Chat.send_message(alice, dm.id, "New message")
+    assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^2$/)
+    assert Chat.mark_read(eve, dm.id, latest.id) == :unchanged
+
+    mark_read = fn conversation, message ->
+      render_hook(chat_view, "mark_read", %{
+        "conversation_id" => to_string(conversation.id),
+        "message_id" => to_string(message.id)
+      })
+    end
+
+    mark_read.(dm, foreign)
+    mark_read.(other, latest)
+    mark_read.(dm, first)
+    assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^2$/)
+
+    render_click(chat_view, "older")
+    mark_read.(dm, first)
+    assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^1$/)
+    mark_read.(dm, latest)
+    mark_read.(dm, first)
+    refute has_element?(inbox, "#unread-count-#{dm.id}")
+    assert [%{unread_count: 0}] = Chat.conversations(bob)
+    assert %{unread_count: 30} = Enum.find(Chat.conversations(alice), &(&1.id == dm.id))
+
+    assert {:ok, _} = Chat.send_message(alice, dm.id, "Unread before delete")
+    assert has_element?(inbox, "#unread-count-#{dm.id}")
+    assert :ok = Chat.delete_conversation(alice, dm.id)
+    refute has_element?(inbox, "#unread-count-#{dm.id}")
+  end
+
   test "an existing group participant can add a family member without sharing old messages" do
     alice = approved("rivera", "alice")
     bob = approved("rivera", "bob")
@@ -249,10 +298,18 @@ defmodule RedusWeb.MessengerTest do
 
     refute has_element?(group_view, "#group-member option[value='#{eve.id}']")
     assert has_element?(inbox, "a", "Weekend plans")
+    refute has_element?(inbox, "#unread-count-#{group.id}")
+    assert Chat.mark_read(eve, group.id, earlier.id) == :unchanged
     assert {:ok, [], nil} = Chat.history(eve, group.id, earlier.id + 1)
 
     assert {:ok, _} = Chat.send_message(eve, group.id, "After Eve joined")
-    assert {:ok, [%{body: "After Eve joined"}], nil} = Chat.history(eve, group.id)
+    refute has_element?(inbox, "#unread-count-#{group.id}")
+    assert {:ok, _} = Chat.send_message(alice, group.id, "New for Eve")
+    assert has_element?(inbox, "#unread-count-#{group.id} [aria-hidden=true]", ~r/^1$/)
+
+    assert {:ok, [%{body: "After Eve joined"}, %{body: "New for Eve"}], nil} =
+             Chat.history(eve, group.id)
+
     assert {:error, :invalid} = Chat.add_group_member(bob, group.id, eve.id)
 
     assert {:ok, _, history} = live(recycle(login("rivera", "eve")), path)
@@ -469,6 +526,7 @@ defmodule RedusWeb.MessengerTest do
 
     url = ~p"/f/rivera/media/photos/#{photo_id}"
     assert has_element?(receiver, "img[src='#{url}']")
+    assert has_element?(receiver, "#unread-count-#{group.id} [aria-hidden=true]", ~r/^1$/)
     assert response(get(bob_conn, url), 200)
     assert response(get(build_conn(), url), 404)
     assert response(get(recycle(admin_session("rivera")), url), 404)
