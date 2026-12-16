@@ -96,6 +96,38 @@ An admin session alone does not grant access to chat or private images. To use t
 
    Set `TRUST_PROXY_CLIENT_IP=true` in `.env` and recreate the app if your trusted proxy **overwrites** `X-Redus-Client-IP` as shown. Never enable it if clients can reach the app directly or supply that header unchanged. Otherwise the application rate-limits by the proxy's IP.
 
+## Deploy to Fly.io
+
+Redus uses SQLite, so this configuration runs one Machine in one region with a persistent Fly Volume. Do not scale it to multiple Machines or regions; each Machine would have a separate database.
+
+1. Install `flyctl`, sign in, and create an app with a globally unique name:
+
+   ```sh
+   fly apps create redus-yourname
+   ```
+
+   Set that name in `fly.toml` in place of `redus`, and set `primary_region` to your preferred Fly region.
+2. Create the persistent volume in Frankfurt (`fra`):
+
+   ```sh
+   fly volumes create redus_data --region fra --size 1
+   ```
+
+3. Configure the app hostname and a secret key:
+
+   ```sh
+   fly secrets set PHX_HOST=redus-yourname.fly.dev SECRET_KEY_BASE="$(openssl rand -hex 64)"
+   ```
+
+   Web Push is optional; configure `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` with `fly secrets set` if you use it.
+4. Deploy:
+
+   ```sh
+   fly deploy
+   ```
+
+   The server runs pending Ecto migrations at startup against the mounted volume. The volume survives deployments, but it is tied to its region and Machine; take independent database backups and do not treat Fly's volume snapshots as the only backup.
+
 ## Provision a family
 
 Choose a lowercase family slug and pipe a password of 12–72 bytes into the release command. For example, in Bash:

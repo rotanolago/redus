@@ -2,4 +2,10 @@
 set -eu
 
 cd -P -- "$(dirname -- "$0")"
-PHX_SERVER=true exec ./redus start
+
+if [ "$(id -u)" -eq 0 ]; then
+  chown nobody /app/data
+  exec gosu nobody "$0" "$@"
+fi
+
+PHX_SERVER=true exec ./redus start "$@"

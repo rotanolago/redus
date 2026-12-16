@@ -7,6 +7,10 @@ defmodule Redus.Application do
 
   @impl true
   def start(_type, _args) do
+    if Application.get_env(:redus, :run_migrations_on_start, false) do
+      Redus.Release.migrate()
+    end
+
     children = [
       RedusWeb.Telemetry,
       Redus.Repo,

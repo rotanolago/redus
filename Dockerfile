@@ -77,7 +77,7 @@ RUN mix release
 FROM ${RUNNER_IMAGE} AS final
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates sqlite3 libvips-tools libheif-plugin-libde265 \
+  && apt-get install -y --no-install-recommends gosu libstdc++6 openssl libncurses6 locales ca-certificates sqlite3 libvips-tools libheif-plugin-libde265 \
   && rm -rf /var/lib/apt/lists/*
 
 # Set the locale
@@ -97,8 +97,6 @@ ENV PLUG_TMPDIR="/app/uploads"
 
 # Only copy the final release from the build stage
 COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/redus ./
-
-USER nobody
 
 # If using an environment that doesn't automatically reap zombie processes, it is
 # advised to add an init process such as tini via `apt-get install`

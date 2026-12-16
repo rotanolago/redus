@@ -59,6 +59,8 @@ if config_env() == :dev do
 end
 
 if config_env() == :prod do
+  config :redus, :run_migrations_on_start, true
+
   config :redus, Redus.Repo,
     database: System.fetch_env!("DATABASE_PATH"),
     pool_size: String.to_integer(System.get_env("POOL_SIZE", "5"))
