@@ -186,7 +186,7 @@ defmodule Redus.Push do
       {"content-type", "application/octet-stream"},
       {"content-encoding", "aes128gcm"},
       {"ttl", "120"},
-      {"topic", "redus"}
+      {"topic", Base.url_encode64("redus", padding: false)}
     ]
 
     request = Finch.build(:post, subscription.endpoint, headers, body)
