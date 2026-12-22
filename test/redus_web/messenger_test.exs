@@ -234,9 +234,13 @@ defmodule RedusWeb.MessengerTest do
     assert {:ok, chat_view, _} = live(recycle(login("rivera", "bob")), path)
     assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^1$/)
     assert has_element?(chat_view, "#unread-count-#{dm.id} .sr-only", "1 unread message")
+    assert has_element?(chat_view, "header [data-avatar-kind='member']")
+    assert has_element?(chat_view, "#active-unread-count-#{dm.id} .sr-only", "1 unread message")
+    assert has_element?(chat_view, "header a[aria-label='All conversations'][href='#{index}']")
 
     assert {:ok, latest} = Chat.send_message(alice, dm.id, "New message")
     assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^2$/)
+    assert has_element?(chat_view, "#active-unread-count-#{dm.id} [aria-hidden=true]", ~r/^2$/)
     assert Chat.mark_read(eve, dm.id, latest.id) == :unchanged
 
     mark_read = fn conversation, message ->
@@ -257,6 +261,7 @@ defmodule RedusWeb.MessengerTest do
     mark_read.(dm, latest)
     mark_read.(dm, first)
     refute has_element?(inbox, "#unread-count-#{dm.id}")
+    refute has_element?(chat_view, "#active-unread-count-#{dm.id}")
     assert [%{unread_count: 0}] = Chat.conversations(bob)
     assert %{unread_count: 30} = Enum.find(Chat.conversations(alice), &(&1.id == dm.id))
 
@@ -264,6 +269,16 @@ defmodule RedusWeb.MessengerTest do
     assert has_element?(inbox, "#unread-count-#{dm.id}")
     assert :ok = Chat.delete_conversation(alice, dm.id)
     refute has_element?(inbox, "#unread-count-#{dm.id}")
+  end
+
+  test "group conversations have a group avatar in the list and chat header" do
+    alice = approved("rivera", "alice")
+    bob = approved("rivera", "bob")
+    assert {:ok, group} = Chat.group(alice, "Family", [bob.id])
+    assert {:ok, view, _} = live(recycle(login("rivera", "bob")), ~p"/f/rivera/chat/#{group.id}")
+
+    assert has_element?(view, "nav[aria-label='Conversations'] [data-avatar-kind='group']")
+    assert has_element?(view, "header [data-avatar-kind='group']")
   end
 
   test "push subscriptions require a member session and suppress delivery per visible device" do
@@ -460,16 +475,33 @@ defmodule RedusWeb.MessengerTest do
 
     render_click(bob_chat, "delete_conversation")
     assert Repo.get(Conversation, dm.id)
+    assert has_element?(bob_chat, "button[title='Delete conversation'] .hero-trash")
+
+    assert has_element?(
+             bob_chat,
+             "button[title='Delete conversation'] .sr-only",
+             "Delete conversation"
+           )
 
     assert render_click(element(bob_chat, "button", "Delete conversation")) =~
-             "permanently deleted for all participants"
+             "Esta conversación será eliminada para siempre, irreversiblemente. ¿Continuar?"
 
-    render_click(element(bob_chat, "button", "Cancel"))
-    refute has_element?(bob_chat, "button", "Permanently delete")
+    assert has_element?(
+             bob_chat,
+             "dialog#delete-confirmation[aria-describedby='delete-confirmation-message']"
+           )
+
+    render_click(element(bob_chat, "button", "Cancelar"))
+    refute has_element?(bob_chat, "dialog#delete-confirmation")
     assert Repo.get(Conversation, dm.id)
 
     render_click(element(bob_chat, "button", "Delete conversation"))
-    render_click(element(bob_chat, "button", "Permanently delete"))
+    render_hook(bob_chat, "cancel_delete", %{})
+    refute has_element?(bob_chat, "dialog#delete-confirmation")
+    assert Repo.get(Conversation, dm.id)
+
+    render_click(element(bob_chat, "button", "Delete conversation"))
+    render_click(element(bob_chat, "button", "Continuar"))
     assert_patch(bob_chat, ~p"/f/rivera/chat")
     assert_patch(alice_chat, ~p"/f/rivera/chat")
     refute has_element?(alice_chat, "a", "bob")
@@ -497,8 +529,9 @@ defmodule RedusWeb.MessengerTest do
     assert {:ok, creator, _} =
              live(recycle(login("rivera", "bob")), ~p"/f/rivera/chat/#{group.id}")
 
+    assert has_element?(creator, "button[title='Delete group'] .hero-trash")
     render_click(element(creator, "button", "Delete group"))
-    render_click(element(creator, "button", "Permanently delete"))
+    render_click(element(creator, "button", "Continuar"))
     assert_patch(participant, ~p"/f/rivera/chat")
     refute Repo.exists?(from m in Message, where: m.conversation_id == ^group.id)
 
@@ -578,6 +611,22 @@ defmodule RedusWeb.MessengerTest do
              )
   end
 
+  test "account menu contains the installation controls after account actions" do
+    approved("rivera", "alice")
+    assert {:ok, view, _} = live(recycle(login("rivera", "alice")), ~p"/f/rivera/chat")
+
+    assert has_element?(view, "header details.dropdown button[phx-click='toggle_avatar']")
+    assert has_element?(view, "header details.dropdown form[action='/f/rivera/logout']")
+    assert has_element?(view, "header details.dropdown ul + #pwa-install[phx-update='ignore']")
+    refute has_element?(view, "section[aria-label='App settings'] #pwa-install")
+
+    assert has_element?(
+             view,
+             "#pwa-notifications [data-push-unavailable][hidden][role='alert']",
+             "Notifications are unavailable."
+           )
+  end
+
   test "avatars can be replaced and removed and are served only to approved family members" do
     alice = approved("rivera", "alice")
     bob = approved("rivera", "bob")
@@ -593,6 +642,9 @@ defmodule RedusWeb.MessengerTest do
     assert is_binary(version)
     path = ~p"/f/rivera/media/avatars/#{alice.id}/#{version}"
     assert has_element?(view, "img[src='#{path}']")
+    assert {:ok, direct} = Chat.direct(alice, bob.id)
+    assert {:ok, bob_view, _} = live(bob_conn, ~p"/f/rivera/chat/#{direct.id}")
+    assert has_element?(bob_view, "header [data-avatar-kind='member'] img[src='#{path}']")
 
     response_conn = get(put_req_header(bob_conn, "accept", "image/webp"), path)
     assert <<"RIFF", _::32, "WEBP", _::binary>> = response(response_conn, 200)
@@ -642,7 +694,16 @@ defmodule RedusWeb.MessengerTest do
     assert {:ok, receiver, _} = live(bob_conn, path)
 
     composer = "#composer-#{group.id}"
+    assert has_element?(sender, "#{composer} #photo-picker label .sr-only", "Attach photo")
+
+    assert has_element?(
+             sender,
+             "#{composer} #photo-picker + button[aria-label='Send'] .hero-arrow-right"
+           )
+
     upload_image(sender, composer, :photo, "holiday.png", "image/png", MediaFixtures.png())
+    assert has_element?(sender, "#{composer} progress[aria-label='Image upload progress']")
+    assert has_element?(sender, "#{composer} button", "Remove selection")
     render_submit(form(sender, composer, %{body: ""}))
 
     assert {:ok, [%{id: photo_id, body: "", photo_width: 16, photo_height: 24}], nil} =

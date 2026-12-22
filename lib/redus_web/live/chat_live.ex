@@ -413,12 +413,46 @@ defmodule RedusWeb.ChatLive do
 
   attr :upload, :map, required: true
   attr :label, :string, required: true
+  attr :compact, :boolean, default: false
 
   defp image_picker(assigns) do
     ~H"""
-    <div class="space-y-2" id={"#{@upload.name}-picker"}>
-      <label for={@upload.ref} class="block text-sm font-semibold">{@label}</label>
-      <.live_file_input upload={@upload} class="file-input file-input-sm max-w-full" />
+    <div id={"#{@upload.name}-picker"}>
+      <.live_file_input upload={@upload} class="peer sr-only" />
+      <label
+        for={@upload.ref}
+        title={@label}
+        class={[
+          "btn btn-success btn-sm rounded-full shadow-sm transition-colors hover:brightness-95 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-success",
+          if(@compact, do: "btn-circle", else: "w-fit")
+        ]}
+      >
+        <svg
+          aria-hidden="true"
+          class="size-4"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          <circle cx="8.5" cy="8.5" r="1.5" />
+          <path d="m21 15-4-4L5 21" />
+        </svg>
+        <span class={@compact && "sr-only"}>{@label}</span>
+      </label>
+      <.image_upload_feedback :if={!@compact} upload={@upload} />
+    </div>
+    """
+  end
+
+  attr :upload, :map, required: true
+
+  defp image_upload_feedback(assigns) do
+    ~H"""
+    <div :if={upload_errors(@upload) != [] or @upload.entries != []} class="space-y-2">
       <p :for={error <- upload_errors(@upload)} class="text-sm text-error" role="alert">
         {upload_error(error)}
       </p>
@@ -456,6 +490,38 @@ defmodule RedusWeb.ChatLive do
   defp upload_error(:too_large), do: "Images cannot exceed 10 MB."
   defp upload_error(:too_many_files), do: "Choose only one image."
   defp upload_error(_), do: "Choose a JPEG, PNG, WebP or HEIC image."
+
+  attr :chat, :map, required: true
+  attr :versions, :map, required: true
+  attr :slug, :string, required: true
+
+  defp conversation_avatar(assigns) do
+    ~H"""
+    <span
+      :if={@chat.group?}
+      data-avatar-kind="group"
+      class="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-base-300"
+      aria-hidden="true"
+    >
+      <svg
+        class="size-5"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+        <circle cx="10" cy="7" r="4" />
+        <path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+      </svg>
+    </span>
+    <span :if={!@chat.group?} data-avatar-kind="member">
+      <.member_avatar name={@chat.title} member_id={@chat.peer_id} versions={@versions} slug={@slug} />
+    </span>
+    """
+  end
 
   attr :name, :string, required: true
   attr :member_id, :integer, required: true

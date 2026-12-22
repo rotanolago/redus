@@ -503,9 +503,11 @@ defmodule RedusWeb.CoreComponents do
     for {^field, {msg, opts}} <- errors, do: translate_error({msg, opts})
   end
 
+  attr :class, :string, default: nil
+
   def pwa_install(assigns) do
     ~H"""
-    <div id="pwa-install" phx-update="ignore" hidden>
+    <div id="pwa-install" class={@class} phx-update="ignore" hidden>
       <button type="button" class="btn btn-soft" data-pwa-install-button hidden>
         Install Redus
       </button>

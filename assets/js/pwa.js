@@ -152,9 +152,26 @@ export function setupPWA(csrfToken) {
 
   installControls()
   const panel = document.querySelector("#pwa-notifications")
+  const unavailable = panel?.querySelector("[data-push-unavailable]")
+  const dismissalKey = "redus:notifications-unavailable-dismissed"
+  let dismissed = false
+  try {
+    dismissed = window.sessionStorage.getItem(dismissalKey) === "true"
+  } catch {
+    // Storage can be unavailable in private browsing.
+  }
+  unavailable?.querySelector("[data-push-unavailable-close]").addEventListener("click", () => {
+    unavailable.hidden = true
+    dismissed = true
+    try {
+      window.sessionStorage.setItem(dismissalKey, "true")
+    } catch {
+      // Keep the alert dismissed for the current page.
+    }
+  })
   navigator.serviceWorker.register("/sw.js", {scope: "/", updateViaCache: "none"})
     .then(() => panel && navigator.serviceWorker.ready.then(reg => notifications(panel, reg, csrfToken)))
     .catch(() => {
-      if (panel) panel.querySelector("[data-push-status]").textContent = "Notifications are unavailable."
+      if (unavailable && !dismissed) unavailable.hidden = false
     })
 }
