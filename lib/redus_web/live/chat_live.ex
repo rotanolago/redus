@@ -360,8 +360,14 @@ defmodule RedusWeb.ChatLive do
     socket |> refresh_chats() |> assign(:people, Chat.people(socket.assigns.member))
   end
 
-  defp refresh_chats(socket),
-    do: assign(socket, :chats, Chat.conversations(socket.assigns.member))
+  defp refresh_chats(socket) do
+    chats = Chat.conversations(socket.assigns.member)
+    count = Enum.sum(Enum.map(chats, & &1.unread_count))
+
+    socket
+    |> assign(:chats, chats)
+    |> push_event("app-badge", %{count: count})
+  end
 
   defp refresh_avatars(socket),
     do: assign(socket, :avatars, Avatars.versions(socket.assigns.member))

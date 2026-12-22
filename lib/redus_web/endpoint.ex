@@ -6,6 +6,7 @@ defmodule RedusWeb.Endpoint do
     key: "_redus_key",
     signing_salt: "RPWdKpsF",
     encryption_salt: "bMAc7kkQ",
+    max_age: 7 * 24 * 60 * 60,
     secure: Application.compile_env(:redus, :secure_cookies, false),
     same_site: "Lax"
   ]

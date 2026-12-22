@@ -43,38 +43,39 @@
           </li>
         </ul>
         <.pwa_install class="mt-2 border-t border-base-300 p-2 pt-3" />
+        <div
+          id="pwa-notifications"
+          phx-update="ignore"
+          class="mt-2 border-t border-base-300 p-2 pt-3"
+          data-push-url={~p"/f/#{@slug}/push"}
+          data-vapid-key={Redus.Push.public_key() || ""}
+        >
+          <button type="button" class="btn btn-ghost w-full justify-start" data-push-toggle hidden>
+            Enable notifications
+          </button>
+          <p class="text-sm" role="status" data-push-status></p>
+        </div>
       </div>
     </details>
   </header>
-  <section class="flex flex-wrap items-start gap-3" aria-label="App settings">
-    <div
-      id="pwa-notifications"
-      phx-update="ignore"
-      data-push-url={~p"/f/#{@slug}/push"}
-      data-vapid-key={Redus.Push.public_key() || ""}
+  <div
+    id="push-unavailable"
+    phx-update="ignore"
+    data-push-unavailable
+    hidden
+    role="alert"
+    class="alert alert-warning fixed inset-x-0 top-0 z-50 flex w-full items-center justify-between rounded-none shadow-lg"
+  >
+    <span>Notifications are unavailable.</span>
+    <button
+      type="button"
+      class="btn btn-ghost btn-sm btn-square"
+      data-push-unavailable-close
+      aria-label="Dismiss notification alert"
     >
-      <div
-        data-push-unavailable
-        hidden
-        role="alert"
-        class="alert alert-warning fixed inset-x-0 top-0 z-50 flex w-full items-center justify-between rounded-none shadow-lg"
-      >
-        <span>Notifications are unavailable.</span>
-        <button
-          type="button"
-          class="btn btn-ghost btn-sm btn-square"
-          data-push-unavailable-close
-          aria-label="Dismiss notification alert"
-        >
-          <.icon name="hero-x-mark" class="size-5" />
-        </button>
-      </div>
-      <button type="button" class="btn btn-soft" data-push-toggle hidden>
-        Enable notifications
-      </button>
-      <p class="text-sm" role="status" data-push-status></p>
-    </div>
-  </section>
+      <.icon name="hero-x-mark" class="size-5" />
+    </button>
+  </div>
   <Layouts.flash_group flash={@flash} />
   <section
     :if={@editing_avatar}

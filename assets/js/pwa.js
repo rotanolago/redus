@@ -97,7 +97,7 @@ async function notifications(panel, registration, csrfToken) {
   function render() {
     button.hidden = false
     button.textContent = enabled ? "Disable notifications" : "Enable notifications"
-    status.textContent = enabled ? "Background notifications enabled on this device." : ""
+    status.textContent = ""
   }
 
   button.addEventListener("click", async () => {
@@ -150,9 +150,17 @@ async function notifications(panel, registration, csrfToken) {
 export function setupPWA(csrfToken) {
   if (!window.isSecureContext || !("serviceWorker" in navigator)) return
 
+  window.addEventListener("phx:app-badge", event => {
+    const count = event.detail?.count
+    if (!Number.isSafeInteger(count) || count < 0) return
+    void navigator.serviceWorker.ready.then(registration => {
+      registration.active?.postMessage({type: "redus:badge", count})
+    }).catch(() => {})
+  })
+
   installControls()
   const panel = document.querySelector("#pwa-notifications")
-  const unavailable = panel?.querySelector("[data-push-unavailable]")
+  const unavailable = document.querySelector("[data-push-unavailable]")
   const dismissalKey = "redus:notifications-unavailable-dismissed"
   let dismissed = false
   try {

@@ -27,12 +27,37 @@ self.addEventListener("fetch", event => {
   )))
 })
 
+async function updateBadge(count) {
+  if (!Number.isSafeInteger(count) || count < 0) return
+  try {
+    if (count === 0 && navigator.clearAppBadge) {
+      await navigator.clearAppBadge()
+    } else if (navigator.setAppBadge) {
+      await navigator.setAppBadge(count)
+    }
+  } catch {
+    // Badging may be unavailable even when notifications are permitted.
+  }
+}
+
+self.addEventListener("message", event => {
+  if (event.data?.type === "redus:badge") {
+    event.waitUntil(updateBadge(event.data.count))
+  }
+})
+
 self.addEventListener("push", event => {
-  event.waitUntil(self.registration.showNotification("Redus", {
+  let count = 1
+  try {
+    count = event.data?.json()?.count ?? 1
+  } catch {
+    // Older pushes may not contain a payload.
+  }
+  event.waitUntil(Promise.all([updateBadge(count), self.registration.showNotification("Redus", {
     body: "You have new messages.",
     icon: "/pwa/icon-192.png",
     tag: "redus-messages",
-  }))
+  })]))
 })
 
 self.addEventListener("notificationclick", event => {

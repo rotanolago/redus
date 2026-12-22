@@ -4,8 +4,6 @@ defmodule Redus.Push do
 
   alias Redus.{Member, MemberToken, Message, Participant, PushPresence, PushSubscription, Repo}
 
-  @notice %{}
-
   def public_key, do: Application.get_env(:web_push, :vapid, [])[:public_key]
 
   def enable(session_id, %{"endpoint" => endpoint, "keys" => %{"p256dh" => key, "auth" => auth}}) do
@@ -93,11 +91,23 @@ defmodule Redus.Push do
     subscription_ids = Repo.all(from(s in eligible, select: s.id), log: false)
 
     Enum.each(subscription_ids, fn id ->
-      with %PushSubscription{} = sub <-
-             Repo.one(from(s in eligible, where: s.id == ^id), log: false),
+      with {%PushSubscription{} = sub, %Member{} = member} <-
+             Repo.one(
+               from([s, _token, member] in eligible,
+                 where: s.id == ^id,
+                 select: {s, member}
+               ),
+               log: false
+             ),
            false <- PushPresence.visible?(sub.member_token_id),
            true <- valid_endpoint?(sub.endpoint) do
-        if transport.(sub, @notice) == :gone do
+        count =
+          member
+          |> Redus.Chat.conversations()
+          |> Enum.map(& &1.unread_count)
+          |> Enum.sum()
+
+        if transport.(sub, %{count: count}) == :gone do
           Repo.delete_all(
             from(s in PushSubscription,
               where:

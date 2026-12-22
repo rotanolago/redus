@@ -269,6 +269,7 @@ defmodule RedusWeb.MessengerTest do
     path = ~p"/f/rivera/chat/#{dm.id}"
     bob_conn = recycle(login("rivera", "bob"))
     assert {:ok, inbox, _} = live(bob_conn, index)
+    assert_push_event(inbox, "app-badge", %{count: 1})
     assert {:ok, chat_view, _} = live(recycle(login("rivera", "bob")), path)
     assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^1$/)
     assert has_element?(chat_view, "#unread-count-#{dm.id} .sr-only", "1 unread message")
@@ -278,6 +279,7 @@ defmodule RedusWeb.MessengerTest do
 
     assert {:ok, latest} = Chat.send_message(alice, dm.id, "New message")
     assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^2$/)
+    assert_push_event(inbox, "app-badge", %{count: 2})
     assert has_element?(chat_view, "#active-unread-count-#{dm.id} [aria-hidden=true]", ~r/^2$/)
     assert Chat.mark_read(eve, dm.id, latest.id) == :unchanged
 
@@ -296,9 +298,11 @@ defmodule RedusWeb.MessengerTest do
     render_click(chat_view, "older")
     mark_read.(dm, first)
     assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^1$/)
+    assert_push_event(inbox, "app-badge", %{count: 1})
     mark_read.(dm, latest)
     mark_read.(dm, first)
     refute has_element?(inbox, "#unread-count-#{dm.id}")
+    assert_push_event(inbox, "app-badge", %{count: 0})
     refute has_element?(chat_view, "#active-unread-count-#{dm.id}")
     assert [%{unread_count: 0}] = Chat.conversations(bob)
     assert %{unread_count: 30} = Enum.find(Chat.conversations(alice), &(&1.id == dm.id))
@@ -326,6 +330,9 @@ defmodule RedusWeb.MessengerTest do
     assert {:ok, group} = Chat.group(alice, "Push group", [bob.id])
     assert {:ok, message} = Chat.send_message(alice, group.id, "Private body")
     assert {:ok, _} = Chat.add_group_member(alice, group.id, eve.id)
+    assert {:ok, direct} = Chat.direct(alice, bob.id)
+    assert {:ok, _} = Chat.send_message(alice, direct.id, "Another unread conversation")
+    assert {:ok, _} = Chat.send_message(bob, direct.id, "Own messages do not count")
 
     alice_conn = recycle(login("rivera", "push_alice"))
     bob_phone = recycle(login("rivera", "push_bob"))
@@ -398,7 +405,7 @@ defmodule RedusWeb.MessengerTest do
       assert response(presence.(true, 1), 204)
       phone_endpoint = phone["endpoint"]
       desktop_endpoint = desktop["endpoint"]
-      notice = %{}
+      notice = %{count: 2}
 
       assert :ok =
                Redus.Push.deliver(message.id, fn sub, payload ->
@@ -656,11 +663,18 @@ defmodule RedusWeb.MessengerTest do
     assert has_element?(view, "header details.dropdown button[phx-click='toggle_avatar']")
     assert has_element?(view, "header details.dropdown form[action='/f/rivera/logout']")
     assert has_element?(view, "header details.dropdown ul + #pwa-install[phx-update='ignore']")
+
+    assert has_element?(
+             view,
+             "header details.dropdown #pwa-install + #pwa-notifications [data-push-toggle]",
+             "Enable notifications"
+           )
+
     refute has_element?(view, "section[aria-label='App settings'] #pwa-install")
 
     assert has_element?(
              view,
-             "#pwa-notifications [data-push-unavailable][hidden][role='alert']",
+             "main > [data-push-unavailable][hidden][role='alert']",
              "Notifications are unavailable."
            )
   end
