@@ -217,6 +217,44 @@ defmodule RedusWeb.MessengerTest do
     assert {:error, :not_found} = Chat.send_message(bob, dm.id, "still suspended")
   end
 
+  @tag :tmp_dir
+  test "direct message member grid shows available avatars and initials", %{tmp_dir: dir} do
+    alice = approved("rivera", "alice")
+    bob = approved("rivera", "bob")
+    john = approved("rivera", "john_doe")
+    suspended = approved("rivera", "suspended")
+    outsider = approved("patel", "outsider")
+    assert {:ok, _} = Accounts.set_status(admin("rivera"), suspended.id, "suspended")
+
+    image_path = Path.join(dir, "avatar.png")
+    File.write!(image_path, MediaFixtures.png())
+    assert {:ok, image} = Redus.Image.normalize(image_path, "avatar.png", :avatar)
+    assert :ok = Avatars.replace(bob, image)
+    version = Avatars.versions(alice)[bob.id]
+
+    assert {:ok, view, _} = live(recycle(login("rivera", "alice")), ~p"/f/rivera/chat")
+    bob_button = "#direct-members button[phx-value-other='#{bob.id}']"
+    john_button = "#direct-members button[phx-value-other='#{john.id}']"
+
+    assert has_element?(
+             view,
+             bob_button <> " img[src='/f/rivera/media/avatars/#{bob.id}/#{version}']"
+           )
+
+    assert has_element?(view, john_button, "JD")
+    refute has_element?(view, "#direct-members button[phx-value-other='#{alice.id}']")
+    refute has_element?(view, "#direct-members button[phx-value-other='#{suspended.id}']")
+    refute has_element?(view, "#direct-members button[phx-value-other='#{outsider.id}']")
+
+    render_click(element(view, bob_button))
+    assert [%{id: id, peer_id: peer_id}] = Chat.conversations(alice)
+    assert peer_id == bob.id
+    assert_patch(view, ~p"/f/rivera/chat/#{id}")
+    render_click(element(view, bob_button))
+    assert_patch(view, ~p"/f/rivera/chat/#{id}")
+    assert [%{id: ^id}] = Chat.conversations(alice)
+  end
+
   test "unread badges update live and a read marker clears only the delivered messages" do
     alice = approved("rivera", "alice")
     bob = approved("rivera", "bob")

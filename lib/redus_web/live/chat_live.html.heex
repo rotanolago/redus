@@ -134,44 +134,62 @@
           <span class="min-w-0 flex-1 truncate font-medium">{chat.title}</span>
         </.link>
       </nav>
-      <div
+      <section
         :if={@people != []}
-        class="space-y-3 rounded-box border border-base-300 bg-base-100 p-3 shadow-sm"
+        id="direct-members"
+        aria-labelledby="direct-members-title"
+        class="rounded-box border border-base-300 bg-base-100 p-3 shadow-sm"
       >
-        <.form for={%{}} id="direct-form" phx-submit="direct" class="space-y-2">
-          <label for="direct-other" class="block font-semibold">Direct message</label>
-          <select name="other" id="direct-other" class="select w-full" required>
-            <option value="">Choose a member</option>
-            <option :for={person <- @people} value={person.id}>{person.username}</option>
-          </select>
-          <.button>Open chat</.button>
+        <h2 id="direct-members-title" class="mb-2 font-semibold">Direct message</h2>
+        <div class="grid max-h-64 grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] gap-2 overflow-y-auto">
+          <button
+            :for={person <- @people}
+            type="button"
+            phx-click="direct"
+            phx-value-other={person.id}
+            aria-label={"Open chat with #{person.username}"}
+            class="flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-box border border-transparent p-2 text-center hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <.member_avatar
+              name={person.username}
+              member_id={person.id}
+              versions={@avatars}
+              slug={@slug}
+              size="size-12"
+              initials
+            />
+            <span class="w-full truncate text-xs">{person.username}</span>
+          </button>
+        </div>
+      </section>
+      <details
+        :if={@people != []}
+        class="rounded-box border border-base-300 bg-base-100 p-3 shadow-sm"
+      >
+        <summary class="cursor-pointer font-semibold">New group</summary>
+        <.form for={%{}} id="group-form" phx-submit="group" class="mt-2 space-y-2">
+          <.input name="name" type="text" label="Group name" value="" maxlength="100" required />
+          <fieldset class="max-h-44 overflow-y-auto">
+            <legend class="text-sm font-semibold">Members</legend>
+            <label :for={person <- @people} class="flex items-center gap-2 p-1">
+              <input
+                type="checkbox"
+                name="participants[]"
+                value={person.id}
+                class="checkbox checkbox-sm"
+              />
+              <.member_avatar
+                name={person.username}
+                member_id={person.id}
+                versions={@avatars}
+                slug={@slug}
+              />
+              {person.username}
+            </label>
+          </fieldset>
+          <.button>Create group</.button>
         </.form>
-        <details>
-          <summary class="cursor-pointer font-semibold">New group</summary>
-          <.form for={%{}} id="group-form" phx-submit="group" class="mt-2 space-y-2">
-            <.input name="name" type="text" label="Group name" value="" maxlength="100" required />
-            <fieldset class="max-h-44 overflow-y-auto">
-              <legend class="text-sm font-semibold">Members</legend>
-              <label :for={person <- @people} class="flex items-center gap-2 p-1">
-                <input
-                  type="checkbox"
-                  name="participants[]"
-                  value={person.id}
-                  class="checkbox checkbox-sm"
-                />
-                <.member_avatar
-                  name={person.username}
-                  member_id={person.id}
-                  versions={@avatars}
-                  slug={@slug}
-                />
-                {person.username}
-              </label>
-            </fieldset>
-            <.button>Create group</.button>
-          </.form>
-        </details>
-      </div>
+      </details>
     </aside>
     <div :if={@active} class="min-w-0 space-y-3">
       <header class="flex flex-wrap items-center justify-between gap-2 rounded-box border border-base-300 bg-base-100 p-3 shadow-sm">

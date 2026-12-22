@@ -527,11 +527,16 @@ defmodule RedusWeb.ChatLive do
   attr :member_id, :integer, required: true
   attr :versions, :map, required: true
   attr :slug, :string, required: true
+  attr :size, :string, default: "size-7"
+  attr :initials, :boolean, default: false
 
   defp member_avatar(assigns) do
     ~H"""
     <span
-      class="inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-base-300 align-middle text-xs font-semibold"
+      class={[
+        "inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-base-300 align-middle text-xs font-semibold",
+        @size
+      ]}
       aria-hidden="true"
     >
       <img
@@ -541,9 +546,19 @@ defmodule RedusWeb.ChatLive do
         loading="lazy"
         class="size-full object-cover"
       />
-      <span :if={!@versions[@member_id]}>{String.first(@name) |> String.upcase()}</span>
+      <span :if={!@versions[@member_id]}>
+        {if @initials, do: member_initials(@name), else: @name |> String.first() |> String.upcase()}
+      </span>
     </span>
     """
+  end
+
+  defp member_initials(name) do
+    case String.split(name, "_", trim: true) do
+      [] -> String.first(name)
+      parts -> parts |> Enum.take(2) |> Enum.map_join(&String.first/1)
+    end
+    |> String.upcase()
   end
 
   defp refresh_group_candidates(%{assigns: %{adding_members: true, active: %{id: id}}} = socket) do
