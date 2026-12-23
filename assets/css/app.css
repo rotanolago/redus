@@ -132,3 +132,20 @@
   background-color: color-mix(in oklab, var(--color-primary) 20%, white);
   color: #18181b;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-workspace .chat-bubble {
+    animation: message-appear 180ms ease-out;
+  }
+}
+
+@keyframes message-appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
