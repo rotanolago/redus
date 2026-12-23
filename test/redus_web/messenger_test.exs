@@ -321,6 +321,130 @@ defmodule RedusWeb.MessengerTest do
     refute has_element?(inbox, "#unread-count-#{dm.id}")
   end
 
+  test "delivery acknowledgements are limited to offered targets and do not mark messages read" do
+    alice = approved("rivera", "receipt_alice")
+    bob = approved("rivera", "receipt_bob")
+    eve = approved("rivera", "receipt_eve")
+    assert {:ok, dm} = Chat.direct(alice, bob.id)
+    assert {:ok, other} = Chat.direct(bob, eve.id)
+    assert {:ok, foreign} = Chat.direct(alice, eve.id)
+    assert {:ok, first} = Chat.send_message(alice, dm.id, "First receipt")
+    assert {:ok, other_message} = Chat.send_message(eve, other.id, "Other conversation")
+    assert {:ok, bob_own} = Chat.send_message(bob, other.id, "My own message")
+    assert {:ok, foreign_message} = Chat.send_message(eve, foreign.id, "Not Bob's conversation")
+
+    dm_path = ~p"/f/rivera/chat/#{dm.id}"
+    assert {:ok, alice_view, _} = live(recycle(login("rivera", "receipt_alice")), dm_path)
+
+    assert has_element?(
+             alice_view,
+             "#message-#{first.id} [data-receipt-status='sent'][aria-label='Sent']"
+           )
+
+    other_path = ~p"/f/rivera/chat/#{other.id}"
+    assert {:ok, bob_view, _} = live(recycle(login("rivera", "receipt_bob")), other_path)
+    assert has_element?(bob_view, "#message-#{other_message.id}.chat-start")
+    refute has_element?(bob_view, "#message-#{other_message.id} [data-receipt-status]")
+    assert has_element?(bob_view, "#message-#{bob_own.id} [data-receipt-status='sent']")
+
+    assert_push_event(bob_view, "delivery-targets", %{targets: initial_targets})
+
+    assert Enum.any?(
+             initial_targets,
+             &(&1.conversation_id == dm.id and &1.message_id == first.id)
+           )
+
+    render_hook(bob_view, "mark_delivered", %{"targets" => "invalid"})
+
+    render_hook(bob_view, "mark_delivered", %{
+      "targets" => [%{"conversation_id" => dm.id, "message_id" => first.id + 10_000}]
+    })
+
+    render_hook(bob_view, "mark_delivered", %{
+      "targets" => [%{"conversation_id" => foreign.id, "message_id" => foreign_message.id}]
+    })
+
+    assert Enum.any?(Chat.delivery_targets(bob), &(&1.conversation_id == dm.id))
+
+    assert {:ok, latest} = Chat.send_message(alice, dm.id, "Latest receipt")
+    render_hook(bob_view, "delivery_sync", %{})
+    assert_push_event(bob_view, "delivery-targets", %{targets: current_targets})
+
+    assert Enum.any?(
+             current_targets,
+             &(&1.conversation_id == dm.id and &1.message_id == latest.id)
+           )
+
+    render_hook(bob_view, "mark_delivered", %{
+      "targets" => [%{"conversation_id" => dm.id, "message_id" => first.id}]
+    })
+
+    assert Enum.any?(
+             Chat.delivery_targets(bob),
+             &(&1.conversation_id == dm.id and &1.message_id == latest.id)
+           )
+
+    assert has_element?(alice_view, "#message-#{first.id} [data-receipt-status='sent']")
+
+    render_hook(bob_view, "mark_delivered", %{
+      "targets" => [%{"conversation_id" => dm.id, "message_id" => latest.id}]
+    })
+
+    assert Enum.all?(Chat.delivery_targets(bob), &(&1.conversation_id != dm.id))
+
+    assert has_element?(
+             alice_view,
+             "#message-#{first.id} [data-receipt-status='received'][aria-label='Received']"
+           )
+
+    assert has_element?(bob_view, "#unread-count-#{dm.id} [aria-hidden=true]", "2")
+
+    assert {:ok, bob_dm_view, _} = live(recycle(login("rivera", "receipt_bob")), dm_path)
+
+    render_hook(bob_dm_view, "mark_read", %{
+      "conversation_id" => to_string(dm.id),
+      "message_id" => to_string(latest.id)
+    })
+
+    assert has_element?(
+             alice_view,
+             "#message-#{first.id} [data-receipt-status='read'].text-orange-600.dark\\:text-orange-400"
+           )
+
+    assert has_element?(alice_view, "#message-#{latest.id} [data-receipt-icon]")
+  end
+
+  test "group receipt status belongs only to sender and waits for every eligible recipient" do
+    alice = approved("rivera", "group_receipt_alice")
+    bob = approved("rivera", "group_receipt_bob")
+    eve = approved("rivera", "group_receipt_eve")
+    assert {:ok, group} = Chat.group(alice, "Receipt group", [bob.id, eve.id])
+    assert {:ok, message} = Chat.send_message(alice, group.id, "Group receipt")
+
+    path = ~p"/f/rivera/chat/#{group.id}"
+    assert {:ok, sender, _} = live(recycle(login("rivera", "group_receipt_alice")), path)
+    assert has_element?(sender, "#message-#{message.id} [data-receipt-status='sent']")
+    assert {:ok, bob_view, _} = live(recycle(login("rivera", "group_receipt_bob")), path)
+    assert {:ok, eve_view, _} = live(recycle(login("rivera", "group_receipt_eve")), path)
+    refute has_element?(bob_view, "#message-#{message.id} [data-receipt-status]")
+    refute has_element?(eve_view, "#message-#{message.id} [data-receipt-status]")
+
+    for {view, member} <- [{bob_view, bob}, {eve_view, eve}] do
+      assert_push_event(view, "delivery-targets", %{targets: targets})
+      assert Enum.any?(targets, &(&1.conversation_id == group.id and &1.message_id == message.id))
+
+      render_hook(view, "mark_delivered", %{
+        "targets" => [%{"conversation_id" => group.id, "message_id" => message.id}]
+      })
+
+      if member == bob do
+        assert has_element?(sender, "#message-#{message.id} [data-receipt-status='sent']")
+      end
+    end
+
+    assert has_element?(sender, "#message-#{message.id} [data-receipt-status='received']")
+  end
+
   test "group conversations have a group avatar in the list and chat header" do
     alice = approved("rivera", "alice")
     bob = approved("rivera", "bob")

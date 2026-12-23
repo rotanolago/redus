@@ -1,4 +1,8 @@
-<main class="chat-workspace mx-auto min-h-dvh max-w-6xl space-y-4 p-4">
+<main
+  id="chat-delivery-receipts"
+  phx-hook="DeliveryReceipts"
+  class="chat-workspace mx-auto min-h-dvh max-w-6xl space-y-4 p-4"
+>
   <header class="surface-raised flex flex-wrap items-center justify-between gap-3 rounded-box p-3">
     <div>
       <h1 class="text-xl font-bold">Redus · {@slug}</h1>
@@ -399,6 +403,13 @@
               >
                 {Calendar.strftime(message.at, "%d %b %H:%M")} UTC
               </time>
+              <.receipt_indicator
+                :if={
+                  message.member_id == @member.id and
+                    message.receipt_status in ["sent", "received", "read"]
+                }
+                status={message.receipt_status}
+              />
             </div>
             <div class={[
               "chat-bubble space-y-2 shadow-sm [overflow-wrap:anywhere]",

@@ -16,6 +16,7 @@ defmodule RedusWeb.ChatLive do
         active: nil,
         messages: [],
         next: nil,
+        offered_delivery_targets: MapSet.new(),
         adding_members: false,
         group_candidates: [],
         confirming_delete: false,
@@ -316,6 +317,23 @@ defmodule RedusWeb.ChatLive do
      end)}
   end
 
+  def handle_event("delivery_sync", _, socket) do
+    {:noreply, authorized(socket, &push_delivery_targets/1)}
+  end
+
+  def handle_event("mark_delivered", params, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       case params["targets"] do
+         targets when is_list(targets) ->
+           Enum.reduce(targets, socket, &mark_delivery_target/2)
+
+         _ ->
+           socket
+       end
+     end)}
+  end
+
   @impl true
   def handle_info(:inbox_updated, socket) do
     {:noreply,
@@ -341,6 +359,9 @@ defmodule RedusWeb.ChatLive do
   def handle_info(:chat_updated, socket), do: {:noreply, authorized(socket, &refresh_chat/1)}
 
   def handle_info(:unread_updated, socket), do: {:noreply, authorized(socket, &refresh_chats/1)}
+
+  def handle_info(:receipts_updated, socket),
+    do: {:noreply, authorized(socket, &refresh_receipts/1)}
 
   def handle_info(:avatars_updated, socket),
     do: {:noreply, authorized(socket, &refresh_avatars/1)}
@@ -373,7 +394,68 @@ defmodule RedusWeb.ChatLive do
     socket
     |> assign(:chats, chats)
     |> push_event("app-badge", %{count: count})
+    |> push_delivery_targets()
   end
+
+  defp push_delivery_targets(socket) do
+    if connected?(socket) do
+      targets = Chat.delivery_targets(socket.assigns.member)
+
+      offered =
+        targets
+        |> Enum.map(&delivery_target/1)
+        |> Enum.reduce(MapSet.new(), fn
+          {:ok, target}, acc -> MapSet.put(acc, target)
+          _, acc -> acc
+        end)
+
+      socket
+      |> assign(:offered_delivery_targets, offered)
+      |> push_event("delivery-targets", %{targets: targets})
+    else
+      socket
+    end
+  end
+
+  defp mark_delivery_target(target, socket) do
+    with {:ok, {conversation_id, message_id} = key} <- delivery_target(target),
+         true <- MapSet.member?(socket.assigns.offered_delivery_targets, key),
+         result when result in [:updated, :unchanged] <-
+           Chat.mark_delivered(socket.assigns.member, conversation_id, message_id) do
+      assign(
+        socket,
+        :offered_delivery_targets,
+        MapSet.delete(socket.assigns.offered_delivery_targets, key)
+      )
+    else
+      _ -> socket
+    end
+  end
+
+  defp delivery_target(
+         %{"conversation_id" => conversation_id, "message_id" => message_id} = target
+       )
+       when map_size(target) == 2 do
+    with {:ok, conversation_id} <- receipt_id(conversation_id),
+         {:ok, message_id} <- receipt_id(message_id) do
+      {:ok, {conversation_id, message_id}}
+    end
+  end
+
+  defp delivery_target(%{conversation_id: conversation_id, message_id: message_id} = target)
+       when map_size(target) == 2 do
+    with {:ok, conversation_id} <- receipt_id(conversation_id),
+         {:ok, message_id} <- receipt_id(message_id) do
+      {:ok, {conversation_id, message_id}}
+    end
+  end
+
+  defp delivery_target(_), do: :error
+
+  defp receipt_id(value) when is_integer(value) and value in 1..9_223_372_036_854_775_807,
+    do: {:ok, value}
+
+  defp receipt_id(value), do: id(value)
 
   defp refresh_avatars(socket),
     do: assign(socket, :avatars, Avatars.versions(socket.assigns.member))
@@ -499,6 +581,45 @@ defmodule RedusWeb.ChatLive do
     """
   end
 
+  attr :status, :string, required: true
+
+  defp receipt_indicator(assigns) do
+    ~H"""
+    <span
+      data-receipt-status={@status}
+      aria-label={receipt_label(@status)}
+      role="img"
+      class={[
+        "inline-flex shrink-0 items-center",
+        if(@status == "read",
+          do: "text-orange-600 dark:text-orange-400",
+          else: "text-base-content/60"
+        )
+      ]}
+    >
+      <svg
+        data-receipt-icon
+        aria-hidden="true"
+        class="size-4"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path class={if @status == "sent", do: "hidden"} d="m3 12 4 4 9-9" />
+        <path class={if @status == "sent", do: "hidden"} d="m11 16 2 2 8-11" />
+        <path class={if @status == "sent", do: nil, else: "hidden"} d="m5 12 4 4L19 6" />
+      </svg>
+    </span>
+    """
+  end
+
+  defp receipt_label("sent"), do: "Sent"
+  defp receipt_label("received"), do: "Received"
+  defp receipt_label("read"), do: "Read"
+
   defp upload_error(:too_large), do: "Images cannot exceed 10 MB."
   defp upload_error(:too_many_files), do: "Choose only one image."
   defp upload_error(_), do: "Choose a JPEG, PNG, WebP or HEIC image."
@@ -595,6 +716,12 @@ defmodule RedusWeb.ChatLive do
       {:ok, page, next} -> assign(socket, messages: page, next: next)
       _ -> unavailable(socket)
     end
+  end
+
+  defp refresh_receipts(%{assigns: %{active: nil}} = socket), do: socket
+
+  defp refresh_receipts(socket) do
+    assign(socket, :messages, Chat.with_receipts(socket.assigns.member, socket.assigns.messages))
   end
 
   defp refresh_chat(%{assigns: %{active: nil}} = socket), do: socket

@@ -155,11 +155,113 @@ defmodule Redus.Chat do
       query = if before_id, do: where(query, [_, _, _, m], m.id < ^before_id), else: query
       {page, remaining} = query |> Repo.all() |> Enum.split(@page_size)
       next = if remaining != [], do: List.last(page).id
-      {:ok, Enum.reverse(page), next}
+      {:ok, page |> Enum.reverse() |> then(&with_receipts(member, &1)), next}
     else
       {:error, :not_found}
     end
   end
+
+  def delivery_targets(%Member{} = member) do
+    me = member.id
+
+    Repo.all(
+      from [c, p] in accessible(member),
+        join: m in Message,
+        on: m.family_id == c.family_id and m.conversation_id == c.id,
+        where: m.member_id != ^me and m.id > p.history_after_id,
+        where:
+          m.id >
+            fragment(
+              "max(?, ?)",
+              p.last_delivered_message_id,
+              p.last_read_message_id
+            ),
+        group_by: c.id,
+        order_by: [asc: c.id],
+        select: %{conversation_id: c.id, message_id: max(m.id)}
+    )
+  end
+
+  def with_receipts(%Member{} = member, messages) when is_list(messages) do
+    me = member.id
+
+    ids =
+      messages
+      |> Enum.filter(&(Map.get(&1, :member_id) == me))
+      |> Enum.map(&Map.get(&1, :id))
+      |> Enum.filter(&is_integer/1)
+      |> Enum.uniq()
+
+    statuses =
+      if ids == [] do
+        %{}
+      else
+        recipient_counts =
+          Repo.all(
+            from [c, p, _caller] in accessible(member),
+              join: m in Message,
+              on: m.family_id == c.family_id and m.conversation_id == c.id,
+              left_join: recipient_participant in Participant,
+              on:
+                recipient_participant.family_id == m.family_id and
+                  recipient_participant.conversation_id == m.conversation_id and
+                  recipient_participant.member_id != ^me and
+                  recipient_participant.history_after_id < m.id,
+              where: m.id in ^ids and m.member_id == ^me and m.id > p.history_after_id,
+              group_by: m.id,
+              select: %{
+                message_id: m.id,
+                eligible: count(recipient_participant.member_id),
+                delivered:
+                  sum(
+                    fragment(
+                      "CASE WHEN ? IS NOT NULL AND ? >= ? THEN 1 ELSE 0 END",
+                      recipient_participant.member_id,
+                      recipient_participant.last_delivered_message_id,
+                      m.id
+                    )
+                  ),
+                read:
+                  sum(
+                    fragment(
+                      "CASE WHEN ? IS NOT NULL AND ? >= ? THEN 1 ELSE 0 END",
+                      recipient_participant.member_id,
+                      recipient_participant.last_read_message_id,
+                      m.id
+                    )
+                  )
+              }
+          )
+
+        Map.new(recipient_counts, fn %{
+                                       message_id: id,
+                                       eligible: eligible,
+                                       delivered: delivered,
+                                       read: read
+                                     } ->
+          status =
+            cond do
+              eligible > 0 and read == eligible -> "read"
+              eligible > 0 and delivered == eligible -> "received"
+              true -> "sent"
+            end
+
+          {id, status}
+        end)
+      end
+
+    Enum.map(messages, fn message ->
+      status =
+        if Map.get(message, :member_id) == me do
+          Map.get(statuses, Map.get(message, :id))
+        end
+
+      Map.put(message, :receipt_status, status)
+    end)
+  end
+
+  def with_receipts(_member, messages) when is_list(messages),
+    do: Enum.map(messages, &Map.put(&1, :receipt_status, nil))
 
   def photo(%Member{} = member, id) do
     Repo.one(
@@ -171,32 +273,114 @@ defmodule Redus.Chat do
     )
   end
 
-  def mark_read(%Member{family_id: family, id: me} = member, conversation_id, message_id) do
+  def mark_delivered(%Member{family_id: family, id: me} = member, conversation_id, message_id)
+      when is_integer(conversation_id) and is_integer(message_id) do
+    readable =
+      from [c, _, _, m] in readable_messages(member),
+        where: c.id == ^conversation_id and m.id == ^message_id and m.member_id != ^me,
+        select: 1
+
+    result =
+      Repo.write_transaction(fn ->
+        marker =
+          from p in participants(family, conversation_id),
+            where: p.member_id == ^me,
+            where: exists(subquery(readable)),
+            select: %{delivered: p.last_delivered_message_id, read: p.last_read_message_id}
+
+        case Repo.one(marker) do
+          nil ->
+            :unchanged
+
+          %{delivered: delivered, read: read} ->
+            target = max(message_id, read)
+
+            if target > delivered do
+              Repo.update_all(
+                from(p in participants(family, conversation_id), where: p.member_id == ^me),
+                set: [last_delivered_message_id: target]
+              )
+
+              :updated
+            else
+              :unchanged
+            end
+        end
+      end)
+
+    case result do
+      {:ok, :updated} ->
+        Phoenix.PubSub.broadcast(Redus.PubSub, topic(family, conversation_id), :receipts_updated)
+        :updated
+
+      {:ok, :unchanged} ->
+        :unchanged
+    end
+  end
+
+  def mark_delivered(_member, _conversation_id, _message_id), do: :unchanged
+
+  def mark_read(%Member{family_id: family, id: me} = member, conversation_id, message_id)
+      when is_integer(conversation_id) and is_integer(message_id) do
     readable =
       from [c, _, _, m] in readable_messages(member),
         where: c.id == ^conversation_id and m.id == ^message_id,
         select: 1
 
-    marker =
-      from p in participants(family, conversation_id),
-        where: p.member_id == ^me and p.last_read_message_id < ^message_id,
-        where: exists(subquery(readable))
+    result =
+      Repo.write_transaction(fn ->
+        marker =
+          from p in participants(family, conversation_id),
+            where: p.member_id == ^me,
+            where: exists(subquery(readable)),
+            select: %{delivered: p.last_delivered_message_id, read: p.last_read_message_id}
 
-    case Repo.update_all(marker, set: [last_read_message_id: message_id]) do
-      {1, _} ->
-        Phoenix.PubSub.broadcast_from(
-          Redus.PubSub,
-          self(),
-          inbox_topic(family, me),
-          :unread_updated
-        )
+        case Repo.one(marker) do
+          nil ->
+            {:unchanged, false}
+
+          %{delivered: delivered, read: read} ->
+            read_changed? = message_id > read
+            target_read = max(read, message_id)
+            target_delivered = max(delivered, message_id)
+
+            if read_changed? or target_delivered > delivered do
+              Repo.update_all(
+                from(p in participants(family, conversation_id), where: p.member_id == ^me),
+                set: [
+                  last_read_message_id: target_read,
+                  last_delivered_message_id: target_delivered
+                ]
+              )
+
+              {:updated, read_changed?}
+            else
+              {:unchanged, false}
+            end
+        end
+      end)
+
+    case result do
+      {:ok, {:updated, read_changed?}} ->
+        Phoenix.PubSub.broadcast(Redus.PubSub, topic(family, conversation_id), :receipts_updated)
+
+        if read_changed? do
+          Phoenix.PubSub.broadcast_from(
+            Redus.PubSub,
+            self(),
+            inbox_topic(family, me),
+            :unread_updated
+          )
+        end
 
         :updated
 
-      {0, _} ->
+      {:ok, {:unchanged, _read_changed?}} ->
         :unchanged
     end
   end
+
+  def mark_read(_member, _conversation_id, _message_id), do: :unchanged
 
   def send_message(%Member{} = member, id, body), do: send_message(member, id, body, nil)
 

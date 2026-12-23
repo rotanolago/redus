@@ -37,6 +37,21 @@ On later starts, just run `mix phx.server`. After updating Redus, stop the runni
 
 If running outside Docker on a shared host, set `PLUG_TMPDIR` to a directory owned by the Redus process with permissions `0700`. Redus temporarily stages uploads there before processing them.
 
+## Message status
+
+Your outgoing messages show delivery checks next to their timestamp:
+
+| Checks | Status |
+| --- | --- |
+| One gray check | Sent: saved by the server. |
+| Two gray checks | Received: the recipient's connected app has acknowledged synchronization. |
+| Two orange checks | Read: the recipient has opened the conversation while the app is visible. |
+
+Receiving a push notification alone does not confirm message synchronization or
+reading. Receipt state is shared across a member's signed-in sessions. In groups,
+both checks change only after all eligible recipients have received or read the
+message; members who joined after it was sent do not count.
+
 ## User and admin routes
 
 Replace `:family_slug` with the slug chosen when provisioning the family, such as `rivera`. Use `http://localhost:4000` for local development or your HTTPS hostname in production. There is no public family directory or family signup form.
