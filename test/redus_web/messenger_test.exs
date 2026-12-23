@@ -330,6 +330,12 @@ defmodule RedusWeb.MessengerTest do
 
     assert has_element?(view, "nav[aria-label='Conversations'] [data-avatar-kind='group']")
     assert has_element?(view, "header [data-avatar-kind='group']")
+
+    assert has_element?(
+             view,
+             "header button[phx-click='toggle_add_members'][title='Add members'] .hero-user-plus"
+           )
+
     assert has_element?(view, "#message-#{message.id} .chat-header span", "alice")
     assert has_element?(view, "#message-time-#{message.id}[datetime][phx-hook='LocalTime']")
     refute has_element?(view, ".chat-header [data-avatar-kind]")
@@ -485,6 +491,15 @@ defmodule RedusWeb.MessengerTest do
     refute has_element?(inbox, "a", "Weekend plans")
 
     render_click(element(group_view, "button", "Add members"))
+
+    assert has_element?(
+             group_view,
+             "dialog#group-member-panel[aria-labelledby='group-member-title'] #add-group-member"
+           )
+
+    render_click(element(group_view, "#group-member-panel button", "Close"))
+    refute has_element?(group_view, "dialog#group-member-panel")
+    render_click(element(group_view, "button", "Add members"))
     assert has_element?(group_view, "#group-member option[value='#{eve.id}']", "eve")
     refute has_element?(group_view, "#group-member option[value='#{alice.id}']")
     refute has_element?(group_view, "#group-member option[value='#{suspended.id}']")
@@ -492,7 +507,11 @@ defmodule RedusWeb.MessengerTest do
     assert render_submit(form(group_view, "#add-group-member", %{member_id: eve.id})) =~
              "Member added to the group."
 
+    refute has_element?(group_view, "dialog#group-member-panel")
+    render_click(element(group_view, "button", "Add members"))
     refute has_element?(group_view, "#group-member option[value='#{eve.id}']")
+    render_hook(group_view, "cancel_add_members", %{})
+    refute has_element?(group_view, "dialog#group-member-panel")
     assert has_element?(inbox, "a", "Weekend plans")
     refute has_element?(inbox, "#unread-count-#{group.id}")
     assert Chat.mark_read(eve, group.id, earlier.id) == :unchanged
@@ -771,11 +790,16 @@ defmodule RedusWeb.MessengerTest do
     assert {:ok, receiver, _} = live(bob_conn, path)
 
     composer = "#composer-#{group.id}"
-    assert has_element?(sender, "#{composer} #photo-picker label .sr-only", "Attach photo")
 
     assert has_element?(
              sender,
-             "#{composer} #photo-picker + button[aria-label='Send'] .hero-arrow-right"
+             "#{composer} #photo-picker label.size-11 .sr-only",
+             "Attach photo"
+           )
+
+    assert has_element?(
+             sender,
+             "#{composer} textarea#chat-body.w-full + div.justify-end #photo-picker + button.size-11[aria-label='Send'] .hero-arrow-right"
            )
 
     upload_image(sender, composer, :photo, "holiday.png", "image/png", MediaFixtures.png())

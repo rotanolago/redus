@@ -138,7 +138,9 @@ defmodule RedusWeb.ChatLive do
        with %{id: group_id, group?: true} <- socket.assigns.active,
             {:ok, member_id} <- id(params["member_id"]),
             {:ok, _} <- Chat.add_group_member(socket.assigns.member, group_id, member_id) do
-         socket |> refresh_group_candidates() |> put_flash(:info, "Member added to the group.")
+         socket
+         |> assign(adding_members: false, group_candidates: [])
+         |> put_flash(:info, "Member added to the group.")
        else
          {:error, :full} ->
            put_flash(socket, :error, "This group has reached its 50-member limit.")
@@ -149,6 +151,10 @@ defmodule RedusWeb.ChatLive do
            |> put_flash(:error, "That member can't be added to this group.")
        end
      end)}
+  end
+
+  def handle_event("cancel_add_members", _, socket) do
+    {:noreply, assign(socket, adding_members: false, group_candidates: [])}
   end
 
   def handle_event("confirm_delete", _, socket) do
@@ -423,19 +429,19 @@ defmodule RedusWeb.ChatLive do
 
   defp image_picker(assigns) do
     ~H"""
-    <div id={"#{@upload.name}-picker"}>
+    <div id={"#{@upload.name}-picker"} class={@compact && "shrink-0"}>
       <.live_file_input upload={@upload} class="peer sr-only" />
       <label
         for={@upload.ref}
         title={@label}
         class={[
-          "btn btn-success btn-sm rounded-full shadow-sm transition-colors hover:brightness-95 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-success",
-          if(@compact, do: "btn-circle", else: "w-fit")
+          "btn btn-success rounded-full shadow-sm transition-colors hover:brightness-95 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-success",
+          if(@compact, do: "btn-circle size-11", else: "btn-sm w-fit")
         ]}
       >
         <svg
           aria-hidden="true"
-          class="size-4"
+          class={if @compact, do: "size-5", else: "size-4"}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"

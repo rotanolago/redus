@@ -104,6 +104,30 @@
 
 /* This file is for your main application CSS */
 
+.chat-workspace {
+  background-color: var(--color-base-200);
+}
+
+.chat-workspace .surface-recessed {
+  background-color: color-mix(in oklab, var(--color-base-200) 65%, var(--color-base-300));
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.08);
+}
+
+.chat-workspace .surface-card {
+  background-color: var(--color-base-100);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 0.06), 0 8px 20px rgb(0 0 0 / 0.06);
+}
+
+.chat-workspace .surface-raised {
+  background-color: color-mix(in oklab, var(--color-base-100) 94%, white);
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.08), 0 10px 24px rgb(0 0 0 / 0.06);
+}
+
+.chat-workspace .surface-floating {
+  background-color: color-mix(in oklab, var(--color-base-100) 88%, white);
+  box-shadow: 0 8px 16px rgb(0 0 0 / 0.12), 0 24px 48px rgb(0 0 0 / 0.16);
+}
+
 .message-bubble-own {
   background-color: color-mix(in oklab, var(--color-primary) 20%, white);
   color: #18181b;

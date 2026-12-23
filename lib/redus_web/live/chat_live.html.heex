@@ -1,5 +1,5 @@
-<main class="mx-auto max-w-6xl space-y-4 p-4">
-  <header class="flex flex-wrap items-center justify-between gap-3">
+<main class="chat-workspace mx-auto min-h-dvh max-w-6xl space-y-4 p-4">
+  <header class="surface-raised flex flex-wrap items-center justify-between gap-3 rounded-box p-3">
     <div>
       <h1 class="text-xl font-bold">Redus · {@slug}</h1>
     </div>
@@ -25,7 +25,7 @@
           <path d="m6 9 6 6 6-6" />
         </svg>
       </summary>
-      <div class="dropdown-content fixed! right-[5vw]! z-20 mt-2 w-[90vw] rounded-box border border-base-300 bg-base-100 p-2 shadow-lg">
+      <div class="surface-floating dropdown-content fixed! right-[5vw]! z-20 mt-2 w-[90vw] rounded-box p-2">
         <ul class="menu w-full p-0">
           <li>
             <button
@@ -42,12 +42,8 @@
               phx-click={JS.dispatch("phx:set-theme")}
               data-phx-theme="toggle"
             >
-              <span class="flex items-center gap-2 dark:hidden">
-                <.icon name="hero-moon" class="size-5" /> Night mode
-              </span>
-              <span class="hidden items-center gap-2 dark:flex">
-                <.icon name="hero-sun" class="size-5" /> Day mode
-              </span>
+              <span class="dark:hidden">Night mode</span>
+              <span class="hidden dark:inline">Day mode</span>
             </button>
           </li>
           <li>
@@ -56,11 +52,11 @@
             </.form>
           </li>
         </ul>
-        <.pwa_install class="mt-2 border-t border-base-300 p-2 pt-3" />
+        <.pwa_install class="surface-raised mt-2 rounded-box p-2" />
         <div
           id="pwa-notifications"
           phx-update="ignore"
-          class="mt-2 border-t border-base-300 p-2 pt-3"
+          class="surface-raised mt-2 rounded-box p-2"
           data-push-url={~p"/f/#{@slug}/push"}
           data-vapid-key={Redus.Push.public_key() || ""}
         >
@@ -93,7 +89,7 @@
   <Layouts.flash_group flash={@flash} />
   <section
     :if={@editing_avatar}
-    class="space-y-2 rounded-box bg-base-200 p-3"
+    class="surface-raised space-y-2 rounded-box p-3"
     aria-label="Profile avatar"
   >
     <.form
@@ -119,7 +115,7 @@
     <aside class={["space-y-3", @active && "hidden md:block"]}>
       <nav
         aria-label="Conversations"
-        class="overflow-hidden rounded-box border border-base-300 bg-base-100 p-3 shadow-sm"
+        class="surface-card overflow-hidden rounded-box p-3"
       >
         <h2 class="mb-3 px-2 text-base font-semibold">Conversations</h2>
         <p :if={@chats == []} class="px-2 py-3 text-sm text-base-content/60">
@@ -153,7 +149,7 @@
         :if={@people != []}
         id="direct-members"
         aria-labelledby="direct-members-title"
-        class="rounded-box border border-base-300 bg-base-100 p-3 shadow-sm"
+        class="surface-card rounded-box p-3"
       >
         <h2 id="direct-members-title" class="mb-2 font-semibold">Direct message</h2>
         <div class="grid max-h-64 grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] gap-2 overflow-y-auto">
@@ -163,7 +159,7 @@
             phx-click="direct"
             phx-value-other={person.id}
             aria-label={"Open chat with #{person.username}"}
-            class="flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-box border border-transparent p-2 text-center hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            class="flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-box p-2 text-center hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <.member_avatar
               name={person.username}
@@ -179,7 +175,7 @@
       </section>
       <details
         :if={@people != []}
-        class="rounded-box border border-base-300 bg-base-100 p-3 shadow-sm"
+        class="surface-card rounded-box p-3"
       >
         <summary class="cursor-pointer font-semibold">New group</summary>
         <.form for={%{}} id="group-form" phx-submit="group" class="mt-2 space-y-2">
@@ -207,11 +203,11 @@
       </details>
     </aside>
     <div :if={@active} class="min-w-0 space-y-3">
-      <header class="flex flex-wrap items-center justify-between gap-2 rounded-box border border-base-300 bg-base-100 p-3 shadow-sm">
-        <div class="flex min-w-0 items-center gap-2">
+      <header class="surface-raised flex items-center justify-between gap-2 rounded-box p-3">
+        <div class="flex min-w-0 flex-1 items-center gap-2">
           <.link
             patch={~p"/f/#{@slug}/chat"}
-            class="btn btn-ghost btn-sm btn-square md:hidden"
+            class="btn btn-ghost btn-sm btn-square shrink-0 md:hidden"
             aria-label="All conversations"
           >
             <svg
@@ -242,17 +238,24 @@
               </span>
             </span>
           <% end %>
-          <h2 class="min-w-0 break-words text-lg font-semibold">{@active.title}</h2>
+          <h2 class="min-w-0 truncate text-lg font-semibold" title={@active.title}>
+            {@active.title}
+          </h2>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <.button
+        <div class="ml-auto flex shrink-0 items-center gap-2">
+          <button
             :if={@active.group?}
+            type="button"
+            class="btn btn-ghost btn-circle"
             phx-click="toggle_add_members"
+            title="Add members"
+            aria-haspopup="dialog"
             aria-expanded={to_string(@adding_members)}
             aria-controls={if @adding_members, do: "group-member-panel"}
           >
-            Add members
-          </.button>
+            <.icon name="hero-user-plus" class="size-5" />
+            <span class="sr-only">Add members</span>
+          </button>
           <button
             :if={@active.deletable?}
             type="button"
@@ -309,13 +312,22 @@
           }
         }
       </script>
-      <section class="flex min-h-[65vh] flex-col gap-3 overflow-hidden rounded-box border border-base-300 bg-base-100 p-4 shadow-sm">
-        <div
-          :if={@adding_members}
-          id="group-member-panel"
-          class="space-y-2 rounded-box border border-base-300 bg-base-100 p-3"
-        >
-          <p class="text-sm">New members can only see messages sent after they join.</p>
+      <dialog
+        :if={@adding_members}
+        id="group-member-panel"
+        phx-hook=".AddMembers"
+        class="modal"
+        aria-labelledby="group-member-title"
+        aria-describedby="group-member-help"
+      >
+        <div class="surface-floating modal-box space-y-3">
+          <h3 id="group-member-title" class="text-lg font-semibold">Add members</h3>
+          <p id="group-member-help" class="text-sm">
+            New members can only see messages sent after they join.
+          </p>
+          <p :if={message = Phoenix.Flash.get(@flash, :error)} role="alert" class="text-error">
+            {message}
+          </p>
           <p :if={@group_candidates == []}>No other approved family members to add.</p>
           <.form
             :if={@group_candidates != []}
@@ -326,7 +338,7 @@
           >
             <div class="space-y-1">
               <label for="group-member" class="block text-sm font-semibold">Family member</label>
-              <select id="group-member" name="member_id" class="select" required>
+              <select id="group-member" name="member_id" class="select" required autofocus>
                 <option value="">Choose a member</option>
                 <option :for={person <- @group_candidates} value={person.id}>
                   {person.username}
@@ -335,14 +347,35 @@
             </div>
             <.button variant="primary">Add to group</.button>
           </.form>
+          <div class="modal-action">
+            <button type="button" class="btn btn-ghost" phx-click="cancel_add_members">
+              Close
+            </button>
+          </div>
         </div>
+      </dialog>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".AddMembers">
+        export default {
+          mounted() {
+            this.el.addEventListener("cancel", event => {
+              event.preventDefault()
+              this.pushEvent("cancel_add_members", {})
+            })
+            this.el.showModal()
+          },
+          destroyed() {
+            if (this.el.open) this.el.close()
+          }
+        }
+      </script>
+      <section class="surface-card flex min-h-[65vh] flex-col gap-3 overflow-hidden rounded-box p-4">
         <ol
           id={"chat-history-#{@active.id}"}
           phx-hook=".History"
           data-conversation-id={@active.id}
           data-latest-message-id={List.last(@messages, %{id: nil}).id}
           aria-live="polite"
-          class="max-h-[55dvh] flex-1 space-y-3 overflow-y-auto"
+          class="surface-recessed max-h-[55dvh] flex-1 space-y-3 overflow-y-auto rounded-box p-3"
         >
           <li :if={@next}>
             <.button phx-click="older">Load older messages</.button>
@@ -368,7 +401,7 @@
               </time>
             </div>
             <div class={[
-              "chat-bubble space-y-2 [overflow-wrap:anywhere]",
+              "chat-bubble space-y-2 shadow-sm [overflow-wrap:anywhere]",
               if(message.member_id == @member.id,
                 do: "message-bubble-own",
                 else: "bg-primary text-primary-content"
@@ -431,28 +464,26 @@
           phx-change="validate_upload"
           phx-submit="send"
           phx-hook=".Composer"
-          class="space-y-2 border-t border-base-300 pt-3"
+          class="surface-raised space-y-2 rounded-box p-3"
         >
-          <div class="flex items-end gap-2">
-            <label class="sr-only" for="chat-body">Message</label>
-            <textarea
-              id="chat-body"
-              name="body"
-              class="textarea min-h-12 min-w-0 flex-1 self-stretch rounded-box bg-base-200"
-              rows="2"
-              placeholder="Write a message or caption"
-            ></textarea>
-            <div class="flex shrink-0 flex-col items-center gap-2">
-              <.image_picker upload={@uploads.photo} label="Attach photo" compact />
-              <button
-                type="submit"
-                class="btn btn-primary btn-sm btn-circle"
-                title="Send"
-                aria-label="Send"
-              >
-                <.icon name="hero-arrow-right" class="size-5" />
-              </button>
-            </div>
+          <label class="sr-only" for="chat-body">Message</label>
+          <textarea
+            id="chat-body"
+            name="body"
+            class="textarea min-h-12 w-full rounded-box border-0 bg-base-200 shadow-inner"
+            rows="2"
+            placeholder="Write a message or caption"
+          ></textarea>
+          <div class="flex items-center justify-end gap-2">
+            <.image_picker upload={@uploads.photo} label="Attach photo" compact />
+            <button
+              type="submit"
+              class="btn btn-primary btn-circle size-11 shrink-0"
+              title="Send"
+              aria-label="Send"
+            >
+              <.icon name="hero-arrow-right" class="size-6" />
+            </button>
           </div>
           <.image_upload_feedback upload={@uploads.photo} />
         </.form>
@@ -468,7 +499,7 @@
         </script>
       </section>
     </div>
-    <p :if={!@active} class="hidden rounded-box bg-base-200 p-4 md:block">
+    <p :if={!@active} class="surface-recessed hidden rounded-box p-4 md:block">
       Select a conversation or start a new one.
     </p>
   </div>
