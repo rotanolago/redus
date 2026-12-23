@@ -103,3 +103,8 @@
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
 /* This file is for your main application CSS */
+
+.message-bubble-own {
+  background-color: color-mix(in oklab, var(--color-primary) 20%, white);
+  color: #18181b;
+}

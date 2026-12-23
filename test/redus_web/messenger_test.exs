@@ -188,6 +188,11 @@ defmodule RedusWeb.MessengerTest do
     render_click(sender, "older")
     assert has_element?(sender, ".chat-bubble", ~r/^Message 1$/)
     assert {:ok, receiver, _} = live(bob_conn, path)
+    refute has_element?(receiver, ".chat-header [data-avatar-kind]")
+    refute has_element?(receiver, ".chat-header span", "alice")
+    refute has_element?(receiver, ".chat-header", "alice")
+    assert has_element?(receiver, ".chat-header time[datetime][phx-hook='LocalTime']")
+    assert has_element?(receiver, "header [data-avatar-kind='member']")
     assert {:ok, wrong_family, _} = live(recycle(login("patel", "alice")), ~p"/f/patel/chat")
 
     assert render_submit(wrong_family, "direct", %{"other" => to_string(bob.id)}) =~
@@ -281,6 +286,9 @@ defmodule RedusWeb.MessengerTest do
     assert has_element?(inbox, "#unread-count-#{dm.id} [aria-hidden=true]", ~r/^2$/)
     assert_push_event(inbox, "app-badge", %{count: 2})
     assert has_element?(chat_view, "#active-unread-count-#{dm.id} [aria-hidden=true]", ~r/^2$/)
+    assert has_element?(chat_view, ".chat-start .chat-bubble.bg-primary.text-primary-content")
+    assert has_element?(chat_view, ".chat-end .chat-bubble.message-bubble-own")
+    assert has_element?(chat_view, ".chat-header.mb-1")
     assert Chat.mark_read(eve, dm.id, latest.id) == :unchanged
 
     mark_read = fn conversation, message ->
@@ -317,10 +325,14 @@ defmodule RedusWeb.MessengerTest do
     alice = approved("rivera", "alice")
     bob = approved("rivera", "bob")
     assert {:ok, group} = Chat.group(alice, "Family", [bob.id])
+    assert {:ok, message} = Chat.send_message(alice, group.id, "Hello family")
     assert {:ok, view, _} = live(recycle(login("rivera", "bob")), ~p"/f/rivera/chat/#{group.id}")
 
     assert has_element?(view, "nav[aria-label='Conversations'] [data-avatar-kind='group']")
     assert has_element?(view, "header [data-avatar-kind='group']")
+    assert has_element?(view, "#message-#{message.id} .chat-header span", "alice")
+    assert has_element?(view, "#message-time-#{message.id}[datetime][phx-hook='LocalTime']")
+    refute has_element?(view, ".chat-header [data-avatar-kind]")
   end
 
   test "push subscriptions require a member session and suppress delivery per visible device" do
@@ -661,6 +673,19 @@ defmodule RedusWeb.MessengerTest do
     assert {:ok, view, _} = live(recycle(login("rivera", "alice")), ~p"/f/rivera/chat")
 
     assert has_element?(view, "header details.dropdown button[phx-click='toggle_avatar']")
+
+    assert has_element?(
+             view,
+             "header details.dropdown button[data-phx-theme='toggle']",
+             "Night mode"
+           )
+
+    assert has_element?(
+             view,
+             "header details.dropdown button[data-phx-theme='toggle']",
+             "Day mode"
+           )
+
     assert has_element?(view, "header details.dropdown form[action='/f/rivera/logout']")
     assert has_element?(view, "header details.dropdown ul + #pwa-install[phx-update='ignore']")
 

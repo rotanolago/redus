@@ -16,6 +16,9 @@
         const systemTheme = () => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
         const setTheme = (theme) => {
+          if (theme === "toggle") {
+            theme = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          }
           if (theme === "system") {
             localStorage.removeItem("phx:theme");
             document.documentElement.setAttribute("data-theme", systemTheme());

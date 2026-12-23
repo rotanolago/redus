@@ -37,6 +37,20 @@
             </button>
           </li>
           <li>
+            <button
+              type="button"
+              phx-click={JS.dispatch("phx:set-theme")}
+              data-phx-theme="toggle"
+            >
+              <span class="flex items-center gap-2 dark:hidden">
+                <.icon name="hero-moon" class="size-5" /> Night mode
+              </span>
+              <span class="hidden items-center gap-2 dark:flex">
+                <.icon name="hero-sun" class="size-5" /> Day mode
+              </span>
+            </button>
+          </li>
+          <li>
             <.form for={%{}} action={~p"/f/#{@slug}/logout"} class="w-full">
               <button type="submit" class="w-full text-left">Sign out</button>
             </.form>
@@ -342,19 +356,24 @@
               if(message.member_id == @member.id, do: "chat-end", else: "chat-start")
             ]}
           >
-            <div class="chat-header">
-              <.member_avatar
-                name={message.author}
-                member_id={message.member_id}
-                versions={@avatars}
-                slug={@slug}
-              />
-              {message.author}
-              <time class="text-xs opacity-70" datetime={DateTime.to_iso8601(message.at)}>
+            <div class="chat-header mb-1">
+              <span :if={@active.group?}>{message.author}</span>
+              <time
+                id={"message-time-#{message.id}"}
+                phx-hook="LocalTime"
+                class="text-xs opacity-70"
+                datetime={DateTime.to_iso8601(message.at)}
+              >
                 {Calendar.strftime(message.at, "%d %b %H:%M")} UTC
               </time>
             </div>
-            <div class="chat-bubble space-y-2 [overflow-wrap:anywhere]">
+            <div class={[
+              "chat-bubble space-y-2 [overflow-wrap:anywhere]",
+              if(message.member_id == @member.id,
+                do: "message-bubble-own",
+                else: "bg-primary text-primary-content"
+              )
+            ]}>
               <img
                 :if={message.photo_width}
                 src={~p"/f/#{@slug}/media/photos/#{message.id}"}

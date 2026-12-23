@@ -25,6 +25,7 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/redus"
 import topbar from "../vendor/topbar"
 import {setupPWA} from "./pwa"
+import LocalTime from "./local_time"
 
 const linkToken = document.querySelector("[data-link-token]")
 if (linkToken && window.location.hash) {
@@ -37,7 +38,7 @@ setupPWA(csrfToken)
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks},
+  hooks: {...colocatedHooks, LocalTime},
 })
 
 // Show progress bar on live navigation and form submits
