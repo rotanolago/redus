@@ -396,45 +396,14 @@
               </button>
             </div>
             <div class={[
-              "chat-bubble [overflow-wrap:anywhere]",
-              if(message.reply && !message.reply.unavailable,
-                do: "reply-sized-bubble",
-                else: "space-y-2"
-              ),
+              "chat-bubble space-y-2 [overflow-wrap:anywhere]",
               if(message.member_id == @member.id,
                 do: "message-bubble-own",
                 else: "bg-primary text-primary-content"
               )
             ]}>
-              <div
-                :if={message.reply && !message.reply.unavailable}
-                class="reply-width-sizer"
-                aria-hidden="true"
-              >
-                <div
-                  :if={message.reply.photo_width}
-                  style={"width: #{reply_photo_width(message.reply)}px"}
-                >
-                </div>
-                <p :if={message.reply.body != ""}>{message.reply.body}</p>
-              </div>
-              <div
-                :if={message.reply && !message.reply.unavailable}
-                class="reply-sized-content space-y-2"
-              >
-                <.reply_quote reply={message.reply} slug={@slug} />
-                <.message_content message={message} slug={@slug} />
-              </div>
-              <.reply_quote
-                :if={message.reply && message.reply.unavailable}
-                reply={message.reply}
-                slug={@slug}
-              />
-              <.message_content
-                :if={!message.reply || message.reply.unavailable}
-                message={message}
-                slug={@slug}
-              />
+              <.reply_quote :if={message.reply} reply={message.reply} slug={@slug} />
+              <.message_content message={message} slug={@slug} />
             </div>
           </li>
         </ol>

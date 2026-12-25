@@ -1180,7 +1180,7 @@ defmodule RedusWeb.MessengerTest do
     multiline_reply = List.last(messages)
 
     assert view
-           |> element("#message-#{multiline_reply.id} .reply-width-sizer p")
+           |> element("#message-#{multiline_reply.id} p.quote-body")
            |> render()
            |> LazyHTML.from_fragment()
            |> LazyHTML.text() == "First line\n  Second line"

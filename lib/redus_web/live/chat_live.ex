@@ -579,10 +579,6 @@ defmodule RedusWeb.ChatLive do
     """
   end
 
-  defp reply_photo_width(reply) do
-    min(reply.photo_width, div(reply.photo_width * 384, reply.photo_height))
-  end
-
   attr :upload, :map, required: true
   attr :label, :string, required: true
   attr :compact, :boolean, default: false

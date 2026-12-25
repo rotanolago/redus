@@ -137,28 +137,9 @@
   color: #18181b;
 }
 
-.quote-body, .reply-width-sizer p {
+.quote-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.reply-sized-bubble {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: min(8rem, 90%);
-}
-
-.reply-width-sizer {
-  grid-area: 1 / 1;
-  height: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
-
-.reply-sized-content {
-  grid-area: 1 / 1;
-  width: 0;
-  min-width: 100%;
 }
 
 @media (prefers-reduced-motion: no-preference) {
