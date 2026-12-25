@@ -46,35 +46,43 @@ self.addEventListener("message", event => {
   }
 })
 
-self.addEventListener("push", event => {
-  let count = 1
+function pushBadgeCount(data) {
   try {
-    count = event.data?.json()?.count ?? 1
+    return data?.json()?.count ?? 1
   } catch {
     // Older pushes may not contain a payload.
+    return 1
   }
-  event.waitUntil(Promise.all([updateBadge(count), self.registration.showNotification("Redus", {
-    body: "You have new messages.",
-    icon: "/pwa/icon-192.png",
-    tag: "redus-messages",
-  })]))
+}
+
+self.addEventListener("push", event => {
+  event.waitUntil(Promise.all([
+    updateBadge(pushBadgeCount(event.data)),
+    self.registration.showNotification("Redus", {
+      body: "You have new messages.",
+      icon: "/pwa/icon-192.png",
+      tag: "redus-messages",
+    }),
+  ]))
 })
+
+async function openInbox() {
+  const url = new URL("/", self.location.origin).href
+  const windows = await self.clients.matchAll({type: "window", includeUncontrolled: true})
+  // Keep an admin panel, sign-up or password reset form open in its own window.
+  const chat = windows.find(client => /^\/f\/[^/]+\/chat(?:\/|$)/.test(new URL(client.url).pathname))
+  if (chat) {
+    try {
+      const client = await chat.navigate(url)
+      if (client) return client.focus()
+    } catch {
+      // A window can close between matchAll and navigate.
+    }
+  }
+  return self.clients.openWindow(url)
+}
 
 self.addEventListener("notificationclick", event => {
   event.notification.close()
-  event.waitUntil((async () => {
-    const url = new URL("/", self.location.origin).href
-    const windows = await self.clients.matchAll({type: "window", includeUncontrolled: true})
-    // Keep an admin panel, sign-up or password reset form open in its own window.
-    const chat = windows.find(client => /^\/f\/[^/]+\/chat(?:\/|$)/.test(new URL(client.url).pathname))
-    if (chat) {
-      try {
-        const client = await chat.navigate(url)
-        if (client) return client.focus()
-      } catch {
-        // A window can close between matchAll and navigate.
-      }
-    }
-    return self.clients.openWindow(url)
-  })())
+  event.waitUntil(openInbox())
 })

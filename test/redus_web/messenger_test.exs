@@ -592,6 +592,35 @@ defmodule RedusWeb.MessengerTest do
     assert type =~ "application/manifest+json"
   end
 
+  test "group creation validates participant input before creating a conversation" do
+    alice = approved("rivera", "group_creator")
+    bob = approved("rivera", "group_member")
+    assert {:ok, view, _} = live(recycle(login("rivera", "group_creator")), ~p"/f/rivera/chat")
+
+    invalid_params = [
+      %{"name" => "Family"},
+      %{"name" => "Family", "participants" => nil},
+      %{"name" => "Family", "participants" => to_string(bob.id)},
+      %{"name" => "Family", "participants" => [to_string(bob.id), "invalid"]},
+      %{"name" => "Family", "participants" => List.duplicate(to_string(bob.id), 50)}
+    ]
+
+    for params <- invalid_params do
+      assert render_hook(view, "group", params) =~
+               "Enter a group name and select one to 49 available family members."
+
+      assert Chat.conversations(alice) == []
+    end
+
+    render_hook(view, "group", %{
+      "name" => "Family",
+      "participants" => [to_string(bob.id)]
+    })
+
+    assert [%{id: group_id, title: "Family", group?: true}] = Chat.conversations(alice)
+    assert_patch(view, ~p"/f/rivera/chat/#{group_id}")
+  end
+
   test "an existing group participant can add a family member without sharing old messages" do
     alice = approved("rivera", "alice")
     bob = approved("rivera", "bob")
@@ -619,6 +648,11 @@ defmodule RedusWeb.MessengerTest do
     assert has_element?(
              group_view,
              "dialog#group-member-panel[aria-labelledby='group-member-title'] #add-group-member"
+           )
+
+    assert has_element?(
+             group_view,
+             "dialog#group-member-panel[phx-hook='ModalDialog'][data-cancel-event='cancel_add_members']"
            )
 
     render_click(element(group_view, "#group-member-panel button", "Close"))
@@ -689,6 +723,11 @@ defmodule RedusWeb.MessengerTest do
     assert has_element?(
              bob_chat,
              "dialog#delete-confirmation[aria-describedby='delete-confirmation-message']"
+           )
+
+    assert has_element?(
+             bob_chat,
+             "dialog#delete-confirmation[phx-hook='ModalDialog'][data-cancel-event='cancel_delete']"
            )
 
     render_click(element(bob_chat, "button", "Cancelar"))

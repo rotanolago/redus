@@ -90,37 +90,56 @@ defmodule Redus.Push do
 
     subscription_ids = Repo.all(from(s in eligible, select: s.id), log: false)
 
-    Enum.each(subscription_ids, fn id ->
-      with {%PushSubscription{} = sub, %Member{} = member} <-
-             Repo.one(
-               from([s, _token, member] in eligible,
-                 where: s.id == ^id,
-                 select: {s, member}
-               ),
-               log: false
-             ),
-           false <- PushPresence.visible?(sub.member_token_id),
-           true <- valid_endpoint?(sub.endpoint) do
-        count =
-          member
-          |> Redus.Chat.conversations()
-          |> Enum.map(& &1.unread_count)
-          |> Enum.sum()
-
-        if transport.(sub, %{count: count}) == :gone do
-          Repo.delete_all(
-            from(s in PushSubscription,
-              where:
-                s.id == ^sub.id and s.endpoint == ^sub.endpoint and
-                  s.member_token_id == ^sub.member_token_id
-            ),
-            log: false
-          )
-        end
-      end
-    end)
+    Enum.each(subscription_ids, &deliver_to_subscription(&1, eligible, transport))
 
     :ok
+  end
+
+  defp deliver_to_subscription(id, eligible, transport) do
+    subscription_and_member =
+      Repo.one(
+        from([subscription, _token, member] in eligible,
+          where: subscription.id == ^id,
+          select: {subscription, member}
+        ),
+        log: false
+      )
+
+    case subscription_and_member do
+      {%PushSubscription{} = subscription, %Member{} = member} ->
+        cond do
+          PushPresence.visible?(subscription.member_token_id) ->
+            :ok
+
+          not valid_endpoint?(subscription.endpoint) ->
+            :ok
+
+          true ->
+            deliver_notification(subscription, member, transport)
+        end
+
+      nil ->
+        :ok
+    end
+  end
+
+  defp deliver_notification(subscription, member, transport) do
+    unread_count =
+      member
+      |> Redus.Chat.conversations()
+      |> Enum.map(& &1.unread_count)
+      |> Enum.sum()
+
+    if transport.(subscription, %{count: unread_count}) == :gone do
+      Repo.delete_all(
+        from(s in PushSubscription,
+          where:
+            s.id == ^subscription.id and s.endpoint == ^subscription.endpoint and
+              s.member_token_id == ^subscription.member_token_id
+        ),
+        log: false
+      )
+    end
   end
 
   defp eligible_subscriptions(message_id) do

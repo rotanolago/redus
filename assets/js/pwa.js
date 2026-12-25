@@ -100,32 +100,41 @@ async function notifications(panel, registration, csrfToken) {
     status.textContent = ""
   }
 
+  async function enableNotifications() {
+    const permission = await Notification.requestPermission()
+    if (permission !== "granted") {
+      status.textContent = "Notifications are off. You can change permission in your browser settings."
+      return false
+    }
+
+    subscription = await registration.pushManager.getSubscription()
+    if (keyChanged(subscription)) {
+      await subscription.unsubscribe()
+      subscription = null
+    }
+    subscription ||= await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key})
+    await post("enable", {subscription: subscription.toJSON()})
+    enabled = true
+    presence()
+    return true
+  }
+
+  async function disableNotifications() {
+    await post("disable")
+    enabled = false
+    await subscription?.unsubscribe().catch(() => {})
+    subscription = null
+  }
+
   button.addEventListener("click", async () => {
     button.disabled = true
     try {
       if (enabled) {
-        await post("disable")
-        enabled = false
-        await subscription?.unsubscribe().catch(() => {})
-        subscription = null
-        render()
-      } else {
-        const permission = await Notification.requestPermission()
-        if (permission !== "granted") {
-          status.textContent = "Notifications are off. You can change permission in your browser settings."
-          return
-        }
-        subscription = await registration.pushManager.getSubscription()
-        if (keyChanged(subscription)) {
-          await subscription.unsubscribe()
-          subscription = null
-        }
-        subscription ||= await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key})
-        await post("enable", {subscription: subscription.toJSON()})
-        enabled = true
-        presence()
-        render()
+        await disableNotifications()
+      } else if (!await enableNotifications()) {
+        return
       }
+      render()
     } catch {
       status.textContent = "Could not update notifications. Try again."
     } finally {
@@ -147,9 +156,7 @@ async function notifications(panel, registration, csrfToken) {
   }, 25_000)
 }
 
-export function setupPWA(csrfToken) {
-  if (!window.isSecureContext || !("serviceWorker" in navigator)) return
-
+function setupBadgeUpdates() {
   window.addEventListener("phx:app-badge", event => {
     const count = event.detail?.count
     if (!Number.isSafeInteger(count) || count < 0) return
@@ -157,9 +164,9 @@ export function setupPWA(csrfToken) {
       registration.active?.postMessage({type: "redus:badge", count})
     }).catch(() => {})
   })
+}
 
-  installControls()
-  const panel = document.querySelector("#pwa-notifications")
+function setupUnavailableAlert() {
   const unavailable = document.querySelector("[data-push-unavailable]")
   const dismissalKey = "redus:notifications-unavailable-dismissed"
   let dismissed = false
@@ -177,9 +184,25 @@ export function setupPWA(csrfToken) {
       // Keep the alert dismissed for the current page.
     }
   })
+
+  return () => {
+    if (unavailable && !dismissed) unavailable.hidden = false
+  }
+}
+
+export function setupPWA(csrfToken) {
+  if (!window.isSecureContext || !("serviceWorker" in navigator)) return
+
+  setupBadgeUpdates()
+  installControls()
+  const panel = document.querySelector("#pwa-notifications")
+  const showUnavailableAlert = setupUnavailableAlert()
+
   navigator.serviceWorker.register("/sw.js", {scope: "/", updateViaCache: "none"})
-    .then(() => panel && navigator.serviceWorker.ready.then(reg => notifications(panel, reg, csrfToken)))
-    .catch(() => {
-      if (unavailable && !dismissed) unavailable.hidden = false
+    .then(async () => {
+      if (!panel) return
+      const registration = await navigator.serviceWorker.ready
+      await notifications(panel, registration, csrfToken)
     })
+    .catch(showUnavailableAlert)
 }

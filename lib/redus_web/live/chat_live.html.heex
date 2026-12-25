@@ -277,7 +277,8 @@
       <dialog
         :if={@confirming_delete}
         id="delete-confirmation"
-        phx-hook=".DeleteConfirmation"
+        phx-hook="ModalDialog"
+        data-cancel-event="cancel_delete"
         class="modal"
         aria-labelledby="delete-confirmation-title"
         aria-describedby="delete-confirmation-message"
@@ -302,24 +303,11 @@
           </div>
         </div>
       </dialog>
-      <script :type={Phoenix.LiveView.ColocatedHook} name=".DeleteConfirmation">
-        export default {
-          mounted() {
-            this.el.addEventListener("cancel", event => {
-              event.preventDefault()
-              this.pushEvent("cancel_delete", {})
-            })
-            this.el.showModal()
-          },
-          destroyed() {
-            if (this.el.open) this.el.close()
-          }
-        }
-      </script>
       <dialog
         :if={@adding_members}
         id="group-member-panel"
-        phx-hook=".AddMembers"
+        phx-hook="ModalDialog"
+        data-cancel-event="cancel_add_members"
         class="modal"
         aria-labelledby="group-member-title"
         aria-describedby="group-member-help"
@@ -358,20 +346,6 @@
           </div>
         </div>
       </dialog>
-      <script :type={Phoenix.LiveView.ColocatedHook} name=".AddMembers">
-        export default {
-          mounted() {
-            this.el.addEventListener("cancel", event => {
-              event.preventDefault()
-              this.pushEvent("cancel_add_members", {})
-            })
-            this.el.showModal()
-          },
-          destroyed() {
-            if (this.el.open) this.el.close()
-          }
-        }
-      </script>
       <section class="surface-card flex min-h-[65vh] flex-col gap-3 overflow-hidden rounded-box p-4">
         <ol
           id={"chat-history-#{@active.id}"}

@@ -85,9 +85,10 @@ test("unread updates reach the worker, including zero after reading", async () =
   ])
 })
 
-test("enabled notifications show only the disable button and can be disabled", async () => {
+async function notificationsPage({enabled = false, permission = "granted"} = {}) {
   let toggle
   let unsubscribed = false
+  const requests = []
   const status = {textContent: "Previous status"}
   const button = {
     hidden: true,
@@ -101,11 +102,15 @@ test("enabled notifications show only the disable button and can be disabled", a
     endpoint: "https://example.test/push",
     options: {},
     unsubscribe: async () => { unsubscribed = true },
+    toJSON: () => ({endpoint: "https://example.test/push"}),
   }
-  const registration = {pushManager: {getSubscription: async () => subscription}}
+  const registration = {pushManager: {
+    getSubscription: async () => enabled ? subscription : null,
+    subscribe: async () => subscription,
+  }}
   globalThis.window = {
     isSecureContext: true,
-    Notification: {permission: "granted"},
+    Notification: {permission, requestPermission: async () => permission},
     sessionStorage: session(),
     addEventListener: () => {},
     setInterval: () => {},
@@ -126,20 +131,47 @@ test("enabled notifications show only the disable button and can be disabled", a
       },
     },
   })
-  globalThis.fetch = async (_, options) => ({
-    ok: true,
-    status: JSON.parse(options.body).action === "status" ? 200 : 204,
-    json: async () => ({enabled: true}),
-  })
+  globalThis.fetch = async (_, options) => {
+    requests.push(options)
+    return {
+      ok: true,
+      status: JSON.parse(options.body).action === "status" ? 200 : 204,
+      json: async () => ({enabled}),
+    }
+  }
 
   setupPWA("token")
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(button.hidden, false)
-  assert.equal(button.textContent, "Disable notifications")
-  assert.equal(status.textContent, "")
+  return {button, status, requests, toggle, isUnsubscribed: () => unsubscribed}
+}
 
-  await toggle()
-  assert.equal(unsubscribed, true)
-  assert.equal(button.textContent, "Enable notifications")
-  assert.equal(status.textContent, "")
+test("enabled notifications show only the disable button and can be disabled", async () => {
+  const page = await notificationsPage({enabled: true})
+  assert.equal(page.button.hidden, false)
+  assert.equal(page.button.textContent, "Disable notifications")
+  assert.equal(page.status.textContent, "")
+
+  await page.toggle()
+  assert.equal(page.isUnsubscribed(), true)
+  assert.equal(page.button.textContent, "Enable notifications")
+  assert.equal(page.status.textContent, "")
+})
+
+test("enabling notifications registers before announcing presence", async () => {
+  const page = await notificationsPage()
+  await page.toggle()
+  assert.deepEqual(page.requests.map(request => JSON.parse(request.body).action), ["enable", "presence"])
+  assert.equal(page.requests[0].credentials, "same-origin")
+  assert.equal(page.requests[0].headers["X-CSRF-Token"], "token")
+  assert.equal(page.button.textContent, "Disable notifications")
+  assert.equal(page.button.disabled, false)
+})
+
+test("denied permission leaves notifications disabled without registering", async () => {
+  const page = await notificationsPage({permission: "denied"})
+  await page.toggle()
+  assert.deepEqual(page.requests, [])
+  assert.equal(page.button.textContent, "Enable notifications")
+  assert.equal(page.button.disabled, false)
+  assert.match(page.status.textContent, /Notifications are off/)
 })

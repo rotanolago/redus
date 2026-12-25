@@ -5,12 +5,15 @@ import {test} from "node:test"
 
 const source = await readFile(new URL("../../priv/static/sw.js", import.meta.url), "utf8")
 
-function worker(navigator = {}) {
+function worker(navigator = {}, clients = {}) {
   const listeners = {}
   const notifications = []
   vm.runInNewContext(source, {
     navigator,
+    URL,
     self: {
+      location: {origin: "https://redus.test"},
+      clients,
       addEventListener: (name, listener) => { listeners[name] = listener },
       registration: {showNotification: async (title, options) => {
         notifications.push({title, options})
@@ -19,9 +22,9 @@ function worker(navigator = {}) {
   })
   return {
     notifications,
-    async dispatch(name, data) {
+    async dispatch(name, data, details = {}) {
       let done
-      listeners[name]({data, waitUntil: promise => { done = promise }})
+      listeners[name]({data, ...details, waitUntil: promise => { done = promise }})
       await done
     },
   }
@@ -64,5 +67,42 @@ test("unsupported or rejected badging and older pushes still show notifications"
     await sw.dispatch("push", null)
     await sw.dispatch("push", {json: () => { throw new Error("invalid payload") }})
     assert.equal(sw.notifications.length, 2)
+  }
+})
+
+test("notification clicks focus the chat without navigating an admin window", async () => {
+  const actions = []
+  let closed = false
+  const sw = worker({}, {
+    matchAll: async () => {
+      assert.equal(closed, true)
+      return [
+        {url: "https://redus.test/f/rivera/admin", navigate: () => assert.fail("Admin navigated")},
+        {url: "https://redus.test/f/rivera/chat/1", navigate: async url => {
+          actions.push(["navigate", url])
+          return {focus: () => actions.push(["focus"])}
+        }},
+      ]
+    },
+    openWindow: () => assert.fail("An existing chat should be reused"),
+  })
+  await sw.dispatch("notificationclick", null, {notification: {close: () => { closed = true }}})
+  assert.deepEqual(actions, [["navigate", "https://redus.test/"], ["focus"]])
+})
+
+test("notification clicks open the inbox when no usable chat window remains", async () => {
+  const admin = {url: "https://redus.test/f/rivera/admin", navigate: () => assert.fail("Admin navigated")}
+  const closingChat = {
+    url: "https://redus.test/f/rivera/chat/1",
+    navigate: async () => { throw new Error("Window closed") },
+  }
+  for (const windows of [[admin], [admin, closingChat]]) {
+    const opened = []
+    const sw = worker({}, {
+      matchAll: async () => windows,
+      openWindow: url => opened.push(url),
+    })
+    await sw.dispatch("notificationclick", null, {notification: {close: () => {}}})
+    assert.deepEqual(opened, ["https://redus.test/"])
   }
 })

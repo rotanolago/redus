@@ -113,69 +113,71 @@ defmodule RedusWeb.AccessController do
   end
 
   def admin_action(conn, params) do
-    with_admin(conn, fn admin ->
-      slug = slug(conn)
+    with_admin(conn, fn admin -> perform_admin_action(conn, admin, params) end)
+  end
 
-      case {params["action"], positive_id(params["member_id"])} do
-        {"rotate_invite", _} ->
-          token = Accounts.rotate_invite(admin, :rotate)
+  defp perform_admin_action(conn, admin, params) do
+    slug = slug(conn)
 
-          render_panel(
-            conn,
-            admin,
-            absolute_url(~p"/f/#{slug}/join", token),
-            "Signup link created."
-          )
+    case {params["action"], positive_id(params["member_id"])} do
+      {"rotate_invite", _} ->
+        token = Accounts.rotate_invite(admin, :rotate)
 
-        {"revoke_invite", _} ->
-          Accounts.rotate_invite(admin, :revoke)
-          conn |> put_flash(:info, "Signup link revoked.") |> redirect(to: ~p"/f/#{slug}/admin")
+        render_panel(
+          conn,
+          admin,
+          absolute_url(~p"/f/#{slug}/join", token),
+          "Signup link created."
+        )
 
-        {"delete_group", _} ->
-          with {:ok, id} <- positive_id(params["conversation_id"]),
-               :ok <- Chat.delete_group(admin, id) do
+      {"revoke_invite", _} ->
+        Accounts.rotate_invite(admin, :revoke)
+        conn |> put_flash(:info, "Signup link revoked.") |> redirect(to: ~p"/f/#{slug}/admin")
+
+      {"delete_group", _} ->
+        with {:ok, id} <- positive_id(params["conversation_id"]),
+             :ok <- Chat.delete_group(admin, id) do
+          conn
+          |> put_flash(:info, "Group and all its messages deleted.")
+          |> redirect(to: ~p"/f/#{slug}/admin")
+        else
+          _ -> send_resp(conn, :not_found, "Group not available")
+        end
+
+      {"reset", {:ok, id}} ->
+        case Accounts.issue_reset(admin, id) do
+          {:ok, token} ->
+            render_panel(
+              conn,
+              admin,
+              absolute_url(~p"/f/#{slug}/reset", token),
+              "Password reset link created."
+            )
+
+          _ ->
+            send_resp(conn, :not_found, "Member not available")
+        end
+
+      {"dismiss_reset_request", {:ok, id}} ->
+        case Accounts.dismiss_reset_request(admin, id) do
+          :ok ->
             conn
-            |> put_flash(:info, "Group and all its messages deleted.")
+            |> put_flash(:info, "Password reset request dismissed.")
             |> redirect(to: ~p"/f/#{slug}/admin")
-          else
-            _ -> send_resp(conn, :not_found, "Group not available")
-          end
 
-        {"reset", {:ok, id}} ->
-          case Accounts.issue_reset(admin, id) do
-            {:ok, token} ->
-              render_panel(
-                conn,
-                admin,
-                absolute_url(~p"/f/#{slug}/reset", token),
-                "Password reset link created."
-              )
+          _ ->
+            send_resp(conn, :not_found, "Request not available")
+        end
 
-            _ ->
-              send_resp(conn, :not_found, "Member not available")
-          end
+      {status, {:ok, id}} when status in ["approved", "rejected", "suspended"] ->
+        case Accounts.set_status(admin, id, status) do
+          {:ok, _} -> redirect(conn, to: ~p"/f/#{slug}/admin")
+          _ -> send_resp(conn, :not_found, "Member not available")
+        end
 
-        {"dismiss_reset_request", {:ok, id}} ->
-          case Accounts.dismiss_reset_request(admin, id) do
-            :ok ->
-              conn
-              |> put_flash(:info, "Password reset request dismissed.")
-              |> redirect(to: ~p"/f/#{slug}/admin")
-
-            _ ->
-              send_resp(conn, :not_found, "Request not available")
-          end
-
-        {status, {:ok, id}} when status in ["approved", "rejected", "suspended"] ->
-          case Accounts.set_status(admin, id, status) do
-            {:ok, _} -> redirect(conn, to: ~p"/f/#{slug}/admin")
-            _ -> send_resp(conn, :not_found, "Member not available")
-          end
-
-        _ ->
-          send_resp(conn, :bad_request, "Invalid action")
-      end
-    end)
+      _ ->
+        send_resp(conn, :bad_request, "Invalid action")
+    end
   end
 
   defp with_admin(conn, fun) do

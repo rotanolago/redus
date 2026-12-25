@@ -101,11 +101,8 @@ defmodule RedusWeb.ChatLive do
   def handle_event("group", params, socket) do
     {:noreply,
      authorized(socket, fn socket ->
-       with values when is_list(values) and length(values) <= 49 <- params["participants"],
-            ids = Enum.map(values, &id/1),
-            true <- Enum.all?(ids, &match?({:ok, _}, &1)),
-            {:ok, chat} <-
-              Chat.group(socket.assigns.member, params["name"], Enum.map(ids, &elem(&1, 1))) do
+       with {:ok, ids} <- participant_ids(params["participants"]),
+            {:ok, chat} <- Chat.group(socket.assigns.member, params["name"], ids) do
          open(socket, chat.id)
        else
          _ ->
@@ -215,6 +212,7 @@ defmodule RedusWeb.ChatLive do
      authorized(socket, fn socket ->
        case staged_image(socket, :avatar) do
          {:ok, %Image{} = image} ->
+           # Image normalization can take time; recheck the session before writing.
            authorized(socket, fn socket ->
              case Avatars.replace(socket.assigns.member, image) do
                :ok -> socket |> refresh_avatars() |> put_flash(:info, "Avatar updated.")
@@ -254,6 +252,7 @@ defmodule RedusWeb.ChatLive do
             {:ok, image} <- staged_image(socket, :photo) do
          body = params["body"] || ""
 
+         # Image normalization can take time; recheck the session before writing.
          authorized(socket, fn socket ->
            member = socket.assigns.member
 
@@ -418,6 +417,7 @@ defmodule RedusWeb.ChatLive do
   end
 
   defp mark_delivery_target(target, socket) do
+    # Only acknowledge exact targets offered to this connected LiveView.
     with {:ok, {conversation_id, message_id} = key} <- delivery_target(target),
          true <- MapSet.member?(socket.assigns.offered_delivery_targets, key),
          result when result in [:updated, :unchanged] <-
@@ -436,21 +436,22 @@ defmodule RedusWeb.ChatLive do
          %{"conversation_id" => conversation_id, "message_id" => message_id} = target
        )
        when map_size(target) == 2 do
-    with {:ok, conversation_id} <- receipt_id(conversation_id),
-         {:ok, message_id} <- receipt_id(message_id) do
-      {:ok, {conversation_id, message_id}}
-    end
+    receipt_target(conversation_id, message_id)
   end
 
   defp delivery_target(%{conversation_id: conversation_id, message_id: message_id} = target)
        when map_size(target) == 2 do
+    receipt_target(conversation_id, message_id)
+  end
+
+  defp delivery_target(_), do: :error
+
+  defp receipt_target(conversation_id, message_id) do
     with {:ok, conversation_id} <- receipt_id(conversation_id),
          {:ok, message_id} <- receipt_id(message_id) do
       {:ok, {conversation_id, message_id}}
     end
   end
-
-  defp delivery_target(_), do: :error
 
   defp receipt_id(value) when is_integer(value) and value in 1..9_223_372_036_854_775_807,
     do: {:ok, value}
@@ -756,6 +757,18 @@ defmodule RedusWeb.ChatLive do
   defp open(socket, id) do
     socket |> refresh_inbox() |> push_patch(to: ~p"/f/#{socket.assigns.slug}/chat/#{id}")
   end
+
+  defp participant_ids(values) when is_list(values) and length(values) <= 49 do
+    ids = Enum.map(values, &id/1)
+
+    if Enum.all?(ids, &match?({:ok, _}, &1)) do
+      {:ok, for({:ok, member_id} <- ids, do: member_id)}
+    else
+      :error
+    end
+  end
+
+  defp participant_ids(_), do: :error
 
   defp id(value) when is_binary(value) and byte_size(value) <= 19 do
     case Integer.parse(value) do

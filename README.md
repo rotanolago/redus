@@ -208,3 +208,17 @@ Either participant can delete a direct conversation. Group creators can delete t
 
 Use **Edit avatar** to manage your profile picture, or **Attach photo** in a chat to send one photo with an optional caption. Redus accepts JPEG, PNG, WebP, and iPhone HEIC images up to 10 MB, stores resized WebP copies in SQLite, and strips source metadata such as GPS location. Photos follow the conversation's history permissions and are removed from the live database when the chat is deleted. Existing backup commands include avatars and photos, so heavy photo use will grow the database and backups.
 
+## Human-auditable refactoring
+
+The shared Copilot skill in
+[`.github/skills/human-auditable-refactor/SKILL.md`](.github/skills/human-auditable-refactor/SKILL.md)
+guides behavior-preserving reviews with explicit access checks, transactions,
+side effects and focused tests. Invoke it in Copilot CLI with a scope:
+
+```text
+/human-auditable-refactor Review the chat receipt flow without changing behavior
+```
+
+It favors small, explainable changes over blanket rewrites and excludes generated
+files and dependencies. It is a maintainability review, not a vulnerability audit.
+

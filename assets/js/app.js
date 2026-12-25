@@ -27,6 +27,7 @@ import topbar from "../vendor/topbar"
 import {setupPWA} from "./pwa"
 import LocalTime from "./local_time"
 import DeliveryReceipts from "./delivery_receipts"
+import ModalDialog from "./modal_dialog"
 
 const linkToken = document.querySelector("[data-link-token]")
 if (linkToken && window.location.hash) {
@@ -39,7 +40,7 @@ setupPWA(csrfToken)
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, LocalTime, DeliveryReceipts},
+  hooks: {...colocatedHooks, LocalTime, DeliveryReceipts, ModalDialog},
 })
 
 // Show progress bar on live navigation and form submits
