@@ -368,7 +368,7 @@
             ]}
           >
             <div class="chat-header mb-1 inline-flex items-center gap-1">
-              <span :if={@active.group?}>{message.author}</span>
+              <span :if={@active.group?} class="text-sm font-semibold">{message.author}</span>
               <time
                 id={"message-time-#{message.id}"}
                 phx-hook="LocalTime"
