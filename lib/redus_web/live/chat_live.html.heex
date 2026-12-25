@@ -367,7 +367,7 @@
               if(message.member_id == @member.id, do: "chat-end", else: "chat-start")
             ]}
           >
-            <div class="chat-header mb-1">
+            <div class="chat-header mb-1 inline-flex items-center gap-1">
               <span :if={@active.group?}>{message.author}</span>
               <time
                 id={"message-time-#{message.id}"}
@@ -384,24 +384,57 @@
                 }
                 status={message.receipt_status}
               />
+              <button
+                type="button"
+                phx-click="reply"
+                phx-value-message_id={message.id}
+                aria-label="Reply to message"
+                title="Reply"
+                class="btn btn-ghost btn-circle size-11"
+              >
+                <.icon name="hero-arrow-uturn-left" class="size-4" />
+              </button>
             </div>
             <div class={[
-              "chat-bubble space-y-2 shadow-sm [overflow-wrap:anywhere]",
+              "chat-bubble [overflow-wrap:anywhere]",
+              if(message.reply && !message.reply.unavailable,
+                do: "reply-sized-bubble",
+                else: "space-y-2"
+              ),
               if(message.member_id == @member.id,
                 do: "message-bubble-own",
                 else: "bg-primary text-primary-content"
               )
             ]}>
-              <img
-                :if={message.photo_width}
-                src={~p"/f/#{@slug}/media/photos/#{message.id}"}
-                width={message.photo_width}
-                height={message.photo_height}
-                alt={"Photo from #{message.author}"}
-                loading="lazy"
-                class="h-auto max-h-96 max-w-full rounded-box object-contain"
+              <div
+                :if={message.reply && !message.reply.unavailable}
+                class="reply-width-sizer"
+                aria-hidden="true"
+              >
+                <div
+                  :if={message.reply.photo_width}
+                  style={"width: #{reply_photo_width(message.reply)}px"}
+                >
+                </div>
+                <p :if={message.reply.body != ""}>{message.reply.body}</p>
+              </div>
+              <div
+                :if={message.reply && !message.reply.unavailable}
+                class="reply-sized-content space-y-2"
+              >
+                <.reply_quote reply={message.reply} slug={@slug} />
+                <.message_content message={message} slug={@slug} />
+              </div>
+              <.reply_quote
+                :if={message.reply && message.reply.unavailable}
+                reply={message.reply}
+                slug={@slug}
               />
-              <p :if={message.body != ""} class="whitespace-pre-wrap">{message.body}</p>
+              <.message_content
+                :if={!message.reply || message.reply.unavailable}
+                message={message}
+                slug={@slug}
+              />
             </div>
           </li>
         </ol>
@@ -451,6 +484,20 @@
           phx-hook=".Composer"
           class="surface-raised space-y-2 rounded-box p-3"
         >
+          <div :if={@replying_to} id="reply-preview" class="flex items-center gap-2">
+            <div class="min-w-0 flex-1">
+              <.reply_quote reply={@replying_to} slug={@slug} />
+            </div>
+            <button
+              type="button"
+              phx-click="cancel_reply"
+              aria-label="Cancel reply"
+              title="Cancel reply"
+              class="btn btn-ghost btn-circle size-11 shrink-0"
+            >
+              <.icon name="hero-x-mark" class="size-5" />
+            </button>
+          </div>
           <label class="sr-only" for="chat-body">Message</label>
           <textarea
             id="chat-body"
@@ -475,6 +522,7 @@
         <script :type={Phoenix.LiveView.ColocatedHook} name=".Composer">
           export default {
             mounted() {
+              this.handleEvent("reply-selected", () => this.el.elements.body.focus())
               this.handleEvent("message-sent", ({body}) => {
                 const input = this.el.elements.body
                 if (input.value === body) input.value = ""

@@ -1008,6 +1008,188 @@ defmodule RedusWeb.MessengerTest do
     assert Repo.aggregate(MessagePhoto, :count) == 1
   end
 
+  test "replies respect history boundaries, authorization, pagination and chat deletion" do
+    alice = approved("rivera", "replyalice")
+    bob = approved("rivera", "replybob")
+    eve = approved("rivera", "replyeve")
+    outsider = approved("patel", "replyoutsider")
+    assert {:ok, group} = Chat.group(alice, "Replies", [bob.id])
+    assert {:ok, direct} = Chat.direct(alice, bob.id)
+    photo = %Redus.Image{data: "photo", width: 16, height: 24}
+    assert {:ok, original} = Chat.send_photo(alice, group.id, "Private caption", photo)
+    assert {:ok, other} = Chat.send_message(alice, direct.id, "Other chat")
+    assert {:ok, _} = Chat.add_group_member(alice, group.id, eve.id)
+
+    count = Repo.aggregate(Message, :count)
+
+    for target <- [other.id, original.id, 999_999, "invalid"] do
+      assert {:error, :invalid_reply} = Chat.send_message(eve, group.id, "No", target)
+    end
+
+    assert {:error, :not_found} = Chat.send_message(outsider, group.id, "No", original.id)
+    assert Repo.aggregate(Message, :count) == count
+    assert {:ok, reply} = Chat.send_message(bob, group.id, "Reply", original.id)
+    for n <- 1..30, do: assert({:ok, _} = Chat.send_message(alice, group.id, "Later #{n}"))
+
+    assert {:ok, _, cursor} = Chat.history(bob, group.id)
+    assert cursor
+    assert {:ok, older, _} = Chat.history(bob, group.id, cursor)
+
+    assert %{
+             reply: %{
+               id: original_id,
+               author: "replyalice",
+               body: "Private caption",
+               photo_width: 16
+             }
+           } =
+             Enum.find(older, &(&1.id == reply.id))
+
+    assert original_id == original.id
+
+    assert {:ok, _, eve_cursor} = Chat.history(eve, group.id)
+    assert {:ok, eve_older, _} = Chat.history(eve, group.id, eve_cursor)
+    assert %{reply: %{unavailable: true}} = Enum.find(eve_older, &(&1.id == reply.id))
+    refute inspect(eve_older) =~ "Private caption"
+    assert is_nil(Chat.reply_target(eve, group.id, original.id))
+    assert is_nil(Chat.photo(eve, original.id))
+
+    assert {:ok, eve_view, _} =
+             live(recycle(login("rivera", "replyeve")), ~p"/f/rivera/chat/#{group.id}")
+
+    render_click(eve_view, "older")
+
+    assert has_element?(
+             eve_view,
+             "#message-#{reply.id} [data-reply-quote]",
+             "Original message unavailable"
+           )
+
+    refute render(eve_view) =~ "Private caption"
+    refute has_element?(eve_view, "#message-#{reply.id} img[alt='Quoted photo']")
+    render_click(eve_view, "reply", %{"message_id" => to_string(original.id)})
+    refute has_element?(eve_view, "#reply-preview")
+
+    assert :ok = Chat.delete_conversation(alice, group.id)
+    refute Repo.get(Message, original.id)
+    refute Repo.get(Message, reply.id)
+    refute Repo.get(MessagePhoto, original.id)
+  end
+
+  test "reply controls preview, cancel and send text or photos without losing selection on error" do
+    alice = approved("rivera", "replysender")
+    bob = approved("rivera", "replyrecipient")
+    assert {:ok, chat} = Chat.direct(alice, bob.id)
+    assert {:ok, other_chat} = Chat.group(alice, "Other", [bob.id])
+    assert {:ok, original} = Chat.send_message(bob, chat.id, "Original <message>")
+    conn = recycle(login("rivera", "replysender"))
+    assert {:ok, view, _} = live(conn, ~p"/f/rivera/chat/#{chat.id}")
+    composer = "#composer-#{chat.id}"
+    reply_button = "#message-#{original.id} button[aria-label='Reply to message']"
+
+    assert has_element?(view, "#{reply_button} .hero-arrow-uturn-left")
+    render_click(element(view, reply_button))
+    assert has_element?(view, "#reply-preview", "Original <message>")
+
+    assert view
+           |> element("#reply-preview [data-reply-quote] p.quote-body")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.text() == "Original <message>"
+
+    assert has_element?(view, "#reply-preview button[aria-label='Cancel reply'] .hero-x-mark")
+    render_submit(form(view, composer, %{body: ""}))
+    assert has_element?(view, "#reply-preview", "Original <message>")
+    render_click(element(view, "#reply-preview button[aria-label='Cancel reply']"))
+    refute has_element?(view, "#reply-preview")
+
+    render_click(element(view, reply_button))
+    render_submit(form(view, composer, %{body: "Text reply"}))
+    refute has_element?(view, "#reply-preview")
+    assert {:ok, messages, nil} = Chat.history(alice, chat.id)
+    text_reply = List.last(messages)
+
+    assert %{body: "Text reply", reply: %{id: original_id, body: "Original <message>"}} =
+             text_reply
+
+    assert original_id == original.id
+
+    assert has_element?(
+             view,
+             "#message-#{text_reply.id} [data-reply-quote]",
+             "Original <message>"
+           )
+
+    render_click(element(view, reply_button))
+    upload_image(view, composer, :photo, "reply.png", "image/png", MediaFixtures.png())
+    render_submit(form(view, composer, %{body: ""}))
+    assert {:ok, messages, nil} = Chat.history(bob, chat.id)
+    assert %{photo_width: 16, reply: %{id: ^original_id}} = List.last(messages)
+
+    photo_reply = List.last(messages)
+
+    render_click(
+      element(view, "#message-#{photo_reply.id} button[aria-label='Reply to message']")
+    )
+
+    assert has_element?(view, "#reply-preview img[alt='Quoted photo']")
+    render_submit(form(view, composer, %{body: "Reply to photo"}))
+
+    assert {:ok, _, rendered} =
+             live(recycle(login("rivera", "replyrecipient")), ~p"/f/rivera/chat/#{chat.id}")
+
+    assert rendered =~ "Reply to photo"
+    assert rendered =~ "Quoted photo"
+
+    exact = String.duplicate("á", 100)
+    assert {:ok, exact_message} = Chat.send_message(bob, chat.id, exact)
+    assert {:ok, long_message} = Chat.send_message(bob, chat.id, exact <> "XYZ")
+    render(view)
+
+    render_click(
+      element(view, "#message-#{exact_message.id} button[aria-label='Reply to message']")
+    )
+
+    assert has_element?(view, "#reply-preview [data-reply-quote] p", exact)
+    refute has_element?(view, "#reply-preview [data-reply-quote] p", exact <> "…")
+
+    render_click(
+      element(view, "#message-#{long_message.id} button[aria-label='Reply to message']")
+    )
+
+    assert has_element?(view, "#reply-preview [data-reply-quote] p", exact <> "…")
+    refute has_element?(view, "#reply-preview [data-reply-quote] p", "XYZ")
+    render_submit(form(view, composer, %{body: "Short"}))
+    assert {:ok, messages, nil} = Chat.history(alice, chat.id)
+    shortened_reply = List.last(messages)
+    assert has_element?(view, "#message-#{shortened_reply.id} [data-reply-quote] p", exact <> "…")
+    refute has_element?(view, "#message-#{shortened_reply.id} [data-reply-quote] p", "XYZ")
+
+    assert {:ok, multiline} = Chat.send_message(bob, chat.id, "First line\n  Second line")
+    render(view)
+    render_click(element(view, "#message-#{multiline.id} button[aria-label='Reply to message']"))
+
+    assert view
+           |> element("#reply-preview p.quote-body")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.text() == "First line\n  Second line"
+
+    render_submit(form(view, composer, %{body: "Multiline reply"}))
+    assert {:ok, messages, nil} = Chat.history(alice, chat.id)
+    multiline_reply = List.last(messages)
+
+    assert view
+           |> element("#message-#{multiline_reply.id} .reply-width-sizer p")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.text() == "First line\n  Second line"
+
+    render_click(element(view, reply_button))
+    render_patch(view, ~p"/f/rivera/chat/#{other_chat.id}")
+    refute has_element?(view, "#reply-preview")
+  end
+
   defp upload_image(view, form, kind, name, type, content) do
     upload = file_input(view, form, kind, [%{name: name, type: type, content: content}])
     render_upload(upload, name)

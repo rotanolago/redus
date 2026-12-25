@@ -135,10 +135,19 @@ defmodule Redus.Chat do
   def history(%Member{} = member, id, before_id \\ nil) do
     if Repo.exists?(from [c, _] in accessible(member), where: c.id == ^id) do
       query =
-        from [c, _, _, m] in readable_messages(member),
+        from [c, p, _, m] in readable_messages(member),
           join: author in assoc(m, :member),
           left_join: photo in MessagePhoto,
           on: photo.message_id == m.id,
+          left_join: original in Message,
+          on:
+            original.id == m.reply_to_id and original.family_id == c.family_id and
+              original.conversation_id == c.id and original.id > p.history_after_id,
+          left_join: original_author in Member,
+          on:
+            original_author.id == original.member_id and original_author.family_id == c.family_id,
+          left_join: original_photo in MessagePhoto,
+          on: original_photo.message_id == original.id,
           where: c.id == ^id,
           order_by: [desc: m.id],
           limit: ^(@page_size + 1),
@@ -149,17 +158,80 @@ defmodule Redus.Chat do
             body: m.body,
             at: m.inserted_at,
             photo_width: photo.width,
-            photo_height: photo.height
+            photo_height: photo.height,
+            reply_to_id: m.reply_to_id,
+            original_id: original.id,
+            original_author: original_author.username,
+            original_body: original.body,
+            original_photo_width: original_photo.width,
+            original_photo_height: original_photo.height
           }
 
       query = if before_id, do: where(query, [_, _, _, m], m.id < ^before_id), else: query
       {page, remaining} = query |> Repo.all() |> Enum.split(@page_size)
       next = if remaining != [], do: List.last(page).id
-      {:ok, page |> Enum.reverse() |> then(&with_receipts(member, &1)), next}
+
+      {:ok,
+       page |> Enum.reverse() |> Enum.map(&reply_preview/1) |> then(&with_receipts(member, &1)),
+       next}
     else
       {:error, :not_found}
     end
   end
+
+  defp reply_preview(message) do
+    reply =
+      cond do
+        is_nil(message.reply_to_id) ->
+          nil
+
+        is_nil(message.original_id) ->
+          %{unavailable: true}
+
+        true ->
+          %{
+            id: message.original_id,
+            author: message.original_author,
+            body: message.original_body,
+            photo_width: message.original_photo_width,
+            photo_height: message.original_photo_height,
+            unavailable: false
+          }
+      end
+
+    message
+    |> Map.drop([
+      :reply_to_id,
+      :original_id,
+      :original_author,
+      :original_body,
+      :original_photo_width,
+      :original_photo_height
+    ])
+    |> Map.put(:reply, reply)
+  end
+
+  def reply_target(%Member{} = member, conversation_id, message_id)
+      when is_integer(conversation_id) and is_integer(message_id) do
+    Repo.one(
+      from [c, _, _, m] in readable_messages(member),
+        join: author in Member,
+        on: author.id == m.member_id and author.family_id == c.family_id,
+        left_join: photo in MessagePhoto,
+        on: photo.message_id == m.id,
+        where: c.id == ^conversation_id and m.id == ^message_id,
+        select: %{
+          id: m.id,
+          author: author.username,
+          body: m.body,
+          photo_width: photo.width,
+          photo_height: photo.height,
+          unavailable: false
+        }
+    )
+  end
+
+  def reply_target(_, _, _), do: nil
 
   def delivery_targets(%Member{} = member) do
     me = member.id
@@ -382,12 +454,13 @@ defmodule Redus.Chat do
 
   def mark_read(_member, _conversation_id, _message_id), do: :unchanged
 
-  def send_message(%Member{} = member, id, body), do: send_message(member, id, body, nil)
+  def send_message(%Member{} = member, id, body, reply_to_id \\ nil),
+    do: persist_message(member, id, body, nil, reply_to_id)
 
-  def send_photo(%Member{} = member, id, body, %Image{} = photo),
-    do: send_message(member, id, body, photo)
+  def send_photo(%Member{} = member, id, body, %Image{} = photo, reply_to_id \\ nil),
+    do: persist_message(member, id, body, photo, reply_to_id)
 
-  defp send_message(member, id, body, photo) when is_binary(body) do
+  defp persist_message(member, id, body, photo, reply_to_id) when is_binary(body) do
     body = String.trim(body)
 
     if (not is_nil(photo) or body != "") and byte_size(body) <= 8000 and
@@ -395,12 +468,17 @@ defmodule Redus.Chat do
       result =
         Repo.write_transaction(fn ->
           with %Conversation{} <- Repo.one(from [c, _] in accessible(member), where: c.id == ^id) do
+            if not is_nil(reply_to_id) and is_nil(reply_target(member, id, reply_to_id)) do
+              Repo.rollback(:invalid_reply)
+            end
+
             message =
               Repo.insert!(%Message{
                 family_id: member.family_id,
                 conversation_id: id,
                 member_id: member.id,
-                body: body
+                body: body,
+                reply_to_id: reply_to_id
               })
 
             if photo do
@@ -452,7 +530,7 @@ defmodule Redus.Chat do
     end
   end
 
-  defp send_message(_member, _id, _body, _photo), do: {:error, :invalid}
+  defp persist_message(_member, _id, _body, _photo, _reply_to_id), do: {:error, :invalid}
 
   def topic(family, conversation), do: "family:#{family}:conversation:#{conversation}"
   def inbox_topic(family, member), do: "family:#{family}:inbox:#{member}"

@@ -94,6 +94,7 @@ defmodule Redus.Message do
     belongs_to :family, Redus.Family
     belongs_to :conversation, Redus.Conversation
     belongs_to :member, Redus.Member
+    belongs_to :reply_to, Redus.Message
     field :body, :string
     timestamps(type: :utc_datetime)
   end

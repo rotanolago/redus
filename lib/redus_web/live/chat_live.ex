@@ -16,6 +16,7 @@ defmodule RedusWeb.ChatLive do
         active: nil,
         messages: [],
         next: nil,
+        replying_to: nil,
         offered_delivery_targets: MapSet.new(),
         adding_members: false,
         group_candidates: [],
@@ -59,7 +60,12 @@ defmodule RedusWeb.ChatLive do
           socket
           |> unsubscribe_chat()
           |> cancel_entries(:photo)
-          |> assign(adding_members: false, group_candidates: [], confirming_delete: false)
+          |> assign(
+            adding_members: false,
+            group_candidates: [],
+            confirming_delete: false,
+            replying_to: nil
+          )
 
         case socket.assigns.live_action do
           :index ->
@@ -245,6 +251,22 @@ defmodule RedusWeb.ChatLive do
      end)}
   end
 
+  def handle_event("reply", params, socket) do
+    {:noreply,
+     authorized(socket, fn socket ->
+       with %{id: conversation_id} <- socket.assigns.active,
+            {:ok, message_id} <- id(params["message_id"]),
+            target when not is_nil(target) <-
+              Chat.reply_target(socket.assigns.member, conversation_id, message_id) do
+         socket |> assign(replying_to: target) |> push_event("reply-selected", %{})
+       else
+         _ -> put_flash(socket, :error, "That message is not available.")
+       end
+     end)}
+  end
+
+  def handle_event("cancel_reply", _, socket), do: {:noreply, assign(socket, replying_to: nil)}
+
   def handle_event("send", params, socket) do
     {:noreply,
      authorized(socket, fn socket ->
@@ -255,18 +277,22 @@ defmodule RedusWeb.ChatLive do
          # Image normalization can take time; recheck the session before writing.
          authorized(socket, fn socket ->
            member = socket.assigns.member
+           reply_to_id = if socket.assigns.replying_to, do: socket.assigns.replying_to.id
 
            result =
              if image,
-               do: Chat.send_photo(member, id, body, image),
-               else: Chat.send_message(member, id, body)
+               do: Chat.send_photo(member, id, body, image, reply_to_id),
+               else: Chat.send_message(member, id, body, reply_to_id)
 
            case result do
              {:ok, _} ->
-               push_event(socket, "message-sent", %{body: body})
+               socket |> assign(replying_to: nil) |> push_event("message-sent", %{body: body})
 
              {:error, :not_found} ->
                unavailable(socket)
+
+             {:error, :invalid_reply} ->
+               put_flash(socket, :error, "That message is no longer available to reply to.")
 
              _ ->
                put_flash(
@@ -504,6 +530,57 @@ defmodule RedusWeb.ChatLive do
       end
 
     put_flash(socket, :error, message)
+  end
+
+  attr :reply, :map, required: true
+  attr :slug, :string, required: true
+
+  defp reply_quote(assigns) do
+    ~H"""
+    <div data-reply-quote class="flex min-w-0 items-center gap-2 rounded-lg bg-black/10 p-2 text-sm">
+      <div :if={@reply.unavailable} class="min-w-0 italic opacity-75">
+        Original message unavailable
+      </div>
+      <div :if={!@reply.unavailable} class="min-w-0 flex-1">
+        <p class="truncate font-semibold">{@reply.author}</p>
+        <p :if={@reply.body != ""} class="quote-body">{quote_excerpt(@reply.body)}</p>
+        <p :if={@reply.photo_width && @reply.body == ""} class="opacity-75">Photo</p>
+      </div>
+      <img
+        :if={!@reply.unavailable && @reply.photo_width}
+        src={~p"/f/#{@slug}/media/photos/#{@reply.id}"}
+        alt="Quoted photo"
+        loading="lazy"
+        class="size-10 shrink-0 rounded object-cover"
+      />
+    </div>
+    """
+  end
+
+  defp quote_excerpt(body) do
+    if String.length(body) > 100, do: String.slice(body, 0, 100) <> "…", else: body
+  end
+
+  attr :message, :map, required: true
+  attr :slug, :string, required: true
+
+  defp message_content(assigns) do
+    ~H"""
+    <img
+      :if={@message.photo_width}
+      src={~p"/f/#{@slug}/media/photos/#{@message.id}"}
+      width={@message.photo_width}
+      height={@message.photo_height}
+      alt={"Photo from #{@message.author}"}
+      loading="lazy"
+      class="h-auto max-h-96 max-w-full rounded-box object-contain"
+    />
+    <p :if={@message.body != ""} class="whitespace-pre-wrap">{@message.body}</p>
+    """
+  end
+
+  defp reply_photo_width(reply) do
+    min(reply.photo_width, div(reply.photo_width * 384, reply.photo_height))
   end
 
   attr :upload, :map, required: true
