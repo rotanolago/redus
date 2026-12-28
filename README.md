@@ -2,6 +2,23 @@
 
 Redus is self-hosted text messaging for families. Members sign in with a family-specific username and password, without a phone number or email address. Family admins use a separate email-and-password panel. Multiple families can share a server without sharing accounts or chats.
 
+## App flow
+
+```mermaid
+flowchart TD
+    A["Deploy Redus on your preferred service"] --> B["Provision a family and admin: provision-admin.sh locally, or release command on the server"]
+    B --> C["Admin signs in at {url}/f/{family_slug}/admin/login"]
+    C --> D["Admin creates and shares an invitation link"]
+    D --> E["Invited members choose a username and password"]
+    E --> F["Admin approves each member"]
+    F --> G["Members sign in at /f/{family_slug}/login or /login"]
+    G --> H["Send messages in your self-hosted family chat"]
+```
+
+For local setup, run `./provision-admin.sh` and provide the requested family and admin details. For a deployed server, provision against its database using the deployment's release command; running the local script does not provision a remote server. At `/login`, members also enter their family slug.
+
+Only one invitation link is active per family at a time; creating a new one invalidates the previous link. Invitations allow registration, but an admin must approve each member before they can sign in. Messages are encrypted in transit over HTTPS, not end to end; server and backup operators can read them.
+
 ## Run locally
 
 With Elixir, Erlang/OTP, and libvips installed, open Terminal and change to the Redus directory (the one containing `mix.exs`). On macOS, install the image tools with `brew install vips`. On Debian, install `libvips-tools` and `libheif-plugin-libde265`. Run this once to install dependencies, create the SQLite database, and build assets:
