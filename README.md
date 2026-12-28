@@ -136,62 +136,13 @@ Redus uses SQLite, so this configuration runs one Machine in one region with a p
 
    The server runs pending Ecto migrations at startup against the mounted volume. The volume survives deployments, but it is tied to its region and Machine; take independent database backups and do not treat Fly's volume snapshots as the only backup.
 
-## Provision a family
-
-Choose a lowercase family slug and pipe a password of 12–72 bytes into the release command. For example, in Bash:
-
-```bash
-read -rs -p 'Admin password: ' admin_password; printf '\n'
-printf '%s\n' "$admin_password" | docker compose run --rm -T \
-  -e FAMILY_SLUG=rivera -e FAMILY_NAME='Rivera Family' \
-  -e ADMIN_EMAIL=admin@example.org app bin/redus eval 'Redus.Release.provision()'
-unset admin_password
-```
-
-Admins sign in at `https://chat.example.org/f/rivera/admin/login`. Generate a signup link and share it with your family. After a member requests access, approve them in the panel. Members can sign in from `https://chat.example.org/` or their family-specific sign-in link.
-
-Members who forget their password can select **Forgot your password?** and enter their family slug and username. The admin panel shows one pending request per account under **Password reset requests**. An admin can dismiss it or generate a link and share it privately. Redus does not send the link automatically; it expires in 30 minutes and can be used once. To recover an admin account, rerun provisioning with the same slug and email and a new password. This invalidates that admin's existing sessions.
-
 ## Install Redus and enable notifications
 
-Open Redus over HTTPS (`http://localhost` also works for local development). Select **Install Redus** when the browser offers it, or use its install menu. On iPhone or iPad, use **Share → Add to Home Screen**, then open Redus from that icon. Notifications on iPhone and iPad require the installed web app and iOS/iPadOS 16.4 or newer. Offline, Redus displays a reconnect page; it does not cache private chats, photos, or the admin panel.
+This app is a PWA, so it can be installed from Safari and Android web browsers. 
 
-Web Push is optional. As the server operator, run `mix web_push.gen.vapid` from the project directory after fetching dependencies. Copy the generated keys to `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, and set `VAPID_SUBJECT` to a contact such as `mailto:admin@example.org`. Use the same keys across restarts and keep the private key in your restricted `.env` or process environment. After migrating an existing database, recreate the Compose app container or restart Phoenix with these variables. If you replace the VAPID keys, members must enable notifications again.
-
-Signed-in members can select **Enable notifications** in chat on each device. Redus sends a generic alert when that device is in the background or closed. The alert opens Redus and uses the existing session to reach the chat list. Disable notifications in the app or revoke permission in browser settings; signing out ends the subscription for that session. Delivery is best effort, and a notification already queued by the browser's provider may still appear as you switch to the foreground or sign out.
-
-The server needs outbound HTTPS access to the browser's push provider. Redus supports the registered endpoints for Firebase Cloud Messaging, Mozilla Push, and Apple Web Push. These providers receive delivery metadata, but the alert contains no member names, chat names, message text, or photos.
+You can activate notifications in the app dropdown to recieve notifications of incoming messages.
 
 ## Upgrade and back up
-
-Redus stores its SQLite database in the `redus_data` Compose volume. Run one app container per database, and keep the volume on local storage. Do not remove the volume during upgrades. Back up first, then stop the app, build the new image, run `bin/migrate` as above, and start the app again. Keep `.env` and database backups private and backed up separately.
-
-Use SQLite's backup command for a consistent snapshot while the app is running. Do not copy only the live database file: uncheckpointed writes may still be in the WAL.
-
-```sh
-umask 077
-docker compose exec -T app sh -c '
-  set -eu
-  backup=$(mktemp)
-  trap "rm -f -- \"$backup\"" EXIT
-  sqlite3 -readonly -bail "$DATABASE_PATH" ".backup $backup"
-  cat "$backup"
-' > redus-backup.sqlite3
-```
-
-Restore into a fresh instance with an empty volume, before running migrations or starting the app:
-
-```sh
-docker compose build app
-docker compose run --rm -T app sh -c '
-  set -eu
-  umask 077
-  test ! -e "$DATABASE_PATH"
-  cat > "$DATABASE_PATH"
-' < redus-backup.sqlite3
-docker compose run --rm app bin/migrate
-docker compose up -d app
-```
 
 Messages are encrypted in transit with HTTPS, **not end to end**. Operators with database or backup access can read them. Use **Add members** inside a group chat to add approved members of your family. New participants only see messages sent after they join.
 
