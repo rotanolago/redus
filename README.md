@@ -19,6 +19,12 @@ For local setup, run `./provision-admin.sh` and provide the requested family and
 
 Only one invitation link is active per family at a time; creating a new one invalidates the previous link. Invitations allow registration, but an admin must approve each member before they can sign in. Messages are encrypted in transit over HTTPS, not end to end; server and backup operators can read them.
 
+## Pictures
+
+| Direct chat | Conversations | Group chat |
+| --- | --- | --- |
+| ![Direct chat with a quoted reply](docs/images/redus_1.png) | ![Conversation list and contacts](docs/images/redus_2.png) | ![Group chat with sender names](docs/images/redus_3.png) |
+
 ## Run locally
 
 With Elixir, Erlang/OTP, and libvips installed, open Terminal and change to the Redus directory (the one containing `mix.exs`). On macOS, install the image tools with `brew install vips`. On Debian, install `libvips-tools` and `libheif-plugin-libde265`. Run this once to install dependencies, create the SQLite database, and build assets:
