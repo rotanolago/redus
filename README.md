@@ -10,20 +10,13 @@ With Elixir, Erlang/OTP, and libvips installed, open Terminal and change to the 
 mix setup
 ```
 
-In the **same terminal tab**, run this line by itself:
+Create your first family and admin using the interactive Bash script:
 
 ```sh
-printf 'Admin password: '; read -rs admin_password; printf '\n'
+./provision-admin.sh
 ```
 
-Type your admin password (12–72 bytes) and press Enter. Terminal won't display what you type. Then run the following in that same tab to create your first family and admin:
-
-```sh
-printf '%s\n' "$admin_password" | \
-  FAMILY_SLUG=rivera FAMILY_NAME='Rivera Family' ADMIN_EMAIL=admin@example.test \
-  mix run --no-start -e 'Redus.Release.provision()'
-unset admin_password
-```
+The script prompts for a family slug, family name, admin email, and an admin password (12–72 bytes). The password is not displayed while typing. Press Enter to accept the defaults: `demo`, `Demo Family`, and `admin@example.test`. You can also set `FAMILY_SLUG`, `FAMILY_NAME`, and `ADMIN_EMAIL` in the environment to change the prompt defaults.
 
 Start the app:
 
@@ -31,7 +24,7 @@ Start the app:
 mix phx.server
 ```
 
-Open the [local admin panel](http://localhost:4000/f/rivera/admin/login), sign in with `admin@example.test` and your password, and generate a signup link. Once you approve a member's request, they can sign in from the [local home page](http://localhost:4000/) using the family slug (`rivera`), their username, and their password.
+Open the [local admin panel](http://localhost:4000/f/demo/admin/login), sign in with `admin@example.test` and your password, and generate a signup link. If you chose a different family slug or email, use those in the URL and sign-in form instead. Once you approve a member's request, they can sign in from the [local home page](http://localhost:4000/) using their family slug, username, and password.
 
 On later starts, just run `mix phx.server`. After updating Redus, stop the running server, run `mix ecto.migrate`, then start it again with `mix phx.server`. Refreshing the browser or relying on live code reloading does not start newly added background services, such as the image processor. No Docker or separate database server is needed. Local data lives in `data/redus_dev.sqlite3`; `mix test` uses a separate database under `tmp/`.
 
